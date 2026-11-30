@@ -64,6 +64,15 @@ export interface ReportCellText {
   text: string;
 }
 
+/** A day of an employee in the report that holds data counted at another site. */
+export interface ReportDayElsewhere {
+  employee_id: string;
+  day: number;
+  site_id: string;
+  site_name: string | null;
+  value: ReportDayValue;
+}
+
 export interface SiteReportPayload {
   site: { id: string; name: string };
   processing_month: string;
@@ -84,6 +93,14 @@ export interface SiteReportPayload {
   has_other_site_days: boolean;
   /** Whether those days name the other site (preview and download alike). */
   show_other_site_names: boolean;
+  /**
+   * Days counted at another site. They cannot be edited in this report until
+   * they are moved to its site (``moveSiteReportDays``).
+   */
+  days_at_other_sites: ReportDayElsewhere[];
+  /** Move response only: how many days changed site, and how many had nothing to move. */
+  moved_days?: number;
+  skipped_days?: number;
 }
 
 export interface ReportCellChange {
@@ -146,6 +163,28 @@ export const saveSiteReport = async (
   body: { base_revision: number; cells: ReportCellChange[]; notes: ReportCellText[]; show_other_site_names?: boolean },
 ) => {
   const response = await client.put<{ data: SiteReportPayload }>(`/sites/${siteId}/reports/${reportType}`, {
+    processing_month: toProcessingMonth(month),
+    ...body,
+  });
+  return response.data.data;
+};
+
+/**
+ * Changes which site employee-days count toward; hours, status and note are
+ * kept. Returns the report as it is afterwards.
+ */
+export const moveSiteReportDays = async (
+  siteId: string,
+  reportType: ReportType,
+  month: string,
+  body: {
+    base_revision: number;
+    target_site_id: string;
+    days: { employee_id: string; day: number }[];
+    show_other_site_names?: boolean;
+  },
+) => {
+  const response = await client.post<{ data: SiteReportPayload }>(`/sites/${siteId}/reports/${reportType}/move-days`, {
     processing_month: toProcessingMonth(month),
     ...body,
   });
