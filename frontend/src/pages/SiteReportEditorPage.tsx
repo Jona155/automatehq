@@ -19,7 +19,6 @@ import ReportCardsPane, { CARDS_PANE_MIN_WIDTH } from '../components/reports/Rep
 import CellPopover from '../components/reports/CellPopover';
 import {
   openCardsChannel,
-  useSiteMonthCards,
   viewerUrl,
   viewerWindowName,
   type CardEmployee,
@@ -701,7 +700,7 @@ export default function SiteReportEditorPage() {
   // Reloaded on every saved revision (a save can create a manual card) and
   // after approving or marking a month complete from the pane.
   const [cardsReload, setCardsReload] = useState(0);
-  const cards = useSiteMonthCards(siteId, month, cardsOpen, `${payload?.revision ?? 0}:${cardsReload}`);
+  const cardsVersion = `${payload?.revision ?? 0}:${cardsReload}`;
 
   const cardActionsFor = useCallback((employeeId: string): EmployeeCardActions => ({
     // Approving merges the employee's cards into one month, which can change the
@@ -1100,7 +1099,9 @@ export default function SiteReportEditorPage() {
           <ReportCardsPane
             key={`${siteId}|${month}`}
             employee={cardsEmployee}
-            cards={cards}
+            siteId={siteId}
+            month={month}
+            cardsVersion={cardsVersion}
             width={cardsWidth}
             onWidthChange={handleCardsWidth}
             popOutHref={popOutHref}
