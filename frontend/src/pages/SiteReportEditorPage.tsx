@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   getSiteReport,
+  moveSiteReportDays,
   saveSiteReport,
   type ReportCellChange,
   type ReportCellValue,
+  type ReportDayElsewhere,
   type ReportDayValue,
   type ReportModelCell,
   type ReportType,
@@ -17,6 +19,7 @@ import type { EmployeeCardActions } from '../components/reports/EmployeeCardsVie
 import ReportGrid, { type GridCellView, type GridEdit, type GridSelection } from '../components/reports/ReportGrid';
 import ReportCardsPane, { CARDS_PANE_MIN_WIDTH } from '../components/reports/ReportCardsPane';
 import CellPopover from '../components/reports/CellPopover';
+import MoveDaysControl from '../components/reports/MoveDaysControl';
 import {
   openCardsChannel,
   viewerUrl,
@@ -49,6 +52,10 @@ type CellDrafts = Record<string, CellDraft>;
 const REPORT_LABELS: Record<ReportType, string> = { summary: 'סיכום', salary: 'שכר' };
 const cellKey = (employeeId: string, day: number) => `${employeeId}:${day}`;
 const posKey = (row: number, col: number) => `${row}:${col}`;
+const splitCellKey = (key: string) => {
+  const index = key.lastIndexOf(':');
+  return { employee_id: key.slice(0, index), day: Number(key.slice(index + 1)) };
+};
 const isReset = (draft: CellDraft): draft is { reset: true } => 'reset' in draft;
 
 const OTHER_SITE_NAMES_KEY = 'report-editor-other-site-names';
@@ -223,7 +230,10 @@ export default function SiteReportEditorPage() {
     const comments = new Map<string, string>();
     const inputCells = new Map<string, ReportModelCell>();
     const employees = new Map<string, string>();
+    /** Days counted at another site: locked here until moved to this site. */
+    const elsewhere = new Map<string, ReportDayElsewhere>();
     if (payload) {
+      (payload.days_at_other_sites ?? []).forEach((d) => elsewhere.set(cellKey(d.employee_id, d.day), d));
       payload.adjustments.forEach((a) => adjustments.set(cellKey(a.employee_id, a.day), a));
       payload.notes.forEach((n) => notes.set(cellKey(n.employee_id, n.day), n.text));
       payload.day_comments.forEach((c) => comments.set(cellKey(c.employee_id, c.day), c.text));
@@ -234,7 +244,7 @@ export default function SiteReportEditorPage() {
       });
       payload.model.employees.forEach((e) => employees.set(e.id, e.full_name));
     }
-    return { adjustments, notes, comments, inputCells, employees };
+    return { adjustments, notes, comments, inputCells, employees, elsewhere };
   }, [payload]);
 
   /** The saved value of an input cell, as the server reports it. */
@@ -298,7 +308,7 @@ export default function SiteReportEditorPage() {
         col: cell.col,
         text: formatCellValue(value, cell.number_format),
         kind: cell.kind,
-        editable: cell.kind === 'input',
+        editable: cell.kind === 'input' && !(key && lookups.elsewhere.has(key)),
         fill: draft ? draftFill.get(pos) : cell.fill,
         bold: cell.bold,
         hasNote: noteDraft === undefined
@@ -339,7 +349,10 @@ export default function SiteReportEditorPage() {
     setSaveFailure(null);
   }, []);
 
-  const setCellRaw = useCallback((changes: { key: string; raw: ReportCellValue; force?: boolean }[]) => {
+  const setCellRaw = useCallback((incoming: { key: string; raw: ReportCellValue; force?: boolean }[]) => {
+    // A day counted at another site takes no value here until it is moved here.
+    const changes = incoming.filter((change) => !lookups.elsewhere.has(change.key));
+    if (!changes.length) return;
     applyCellDrafts((drafts) => {
       const next = { ...drafts };
       let touched = false;
@@ -364,7 +377,7 @@ export default function SiteReportEditorPage() {
       changes.forEach((c) => delete next[c.key]);
       return next;
     });
-  }, [applyCellDrafts, savedDayValue, statusLabels]);
+  }, [applyCellDrafts, savedDayValue, statusLabels, lookups]);
 
   const handleGridEdit = useCallback((edits: GridEdit[]) => {
     if (!payload) return;
@@ -427,10 +440,7 @@ export default function SiteReportEditorPage() {
       setSaveFailure('יש לתקן את התאים המסומנים באדום לפני השמירה.');
       return false;
     }
-    const split = (key: string) => {
-      const index = key.lastIndexOf(':');
-      return { employee_id: key.slice(0, index), day: Number(key.slice(index + 1)) };
-    };
+    const split = splitCellKey;
     // Each edit carries the value the cell showed when the report was loaded, so
     // the server can refuse to overwrite a change made elsewhere in the meantime.
     const cells: ReportCellChange[] = Object.entries(cellDrafts).map(([key, draft]) => (
@@ -613,6 +623,14 @@ export default function SiteReportEditorPage() {
   }, [payload, selectionRange, lookups, view]);
 
   const isMultiTarget = popoverTargets.length > 1;
+  /** Targets counted at another site (locked), and the ones that take a value here. */
+  const elsewhereTargets = popoverTargets.filter((key) => lookups.elsewhere.has(key));
+  const editableTargets = popoverTargets.filter((key) => !lookups.elsewhere.has(key));
+  /** Days of this site holding a saved value: the ones that can be sent to another site. */
+  const hereDataTargets = editableTargets.filter((key) => {
+    const value = savedDayValue(key);
+    return value.hours !== null || value.status !== null;
+  });
   const resettableTargets = popoverTargets.filter((key) => lookups.adjustments.has(key) || cellDrafts[key]);
   const targetEmployeeNames = useMemo(() => {
     const ids = new Set(popoverTargets.map((key) => key.slice(0, key.lastIndexOf(':'))));
@@ -664,9 +682,59 @@ export default function SiteReportEditorPage() {
   const refocusGrid = () => gridElement()?.focus();
 
   const applyToTargets = (raw: ReportCellValue) => {
-    if (!popoverTargets.length) return;
-    setCellRaw(popoverTargets.map((key) => ({ key, raw })));
+    if (!editableTargets.length) return;
+    setCellRaw(editableTargets.map((key) => ({ key, raw })));
     refocusGrid();
+  };
+
+  // --- moving days between sites ---
+
+  const [isMoving, setIsMoving] = useState(false);
+  const moveSiteOptions = useMemo(() => {
+    const list = sites.map((s) => ({ id: s.id, name: s.site_name }));
+    if (payload && !list.some((s) => s.id === siteId)) list.unshift({ id: siteId, name: payload.site.name });
+    return list;
+  }, [sites, payload, siteId]);
+
+  /** Makes ``targetSiteId`` the site the selected days count toward (hours are kept). */
+  const moveDays = async (targetSiteId: string) => {
+    if (!payload || !targetSiteId || isDirty || isMoving) return;
+    const keys = [
+      ...elsewhereTargets.filter((key) => lookups.elsewhere.get(key)?.site_id !== targetSiteId),
+      ...(targetSiteId === siteId ? [] : hereDataTargets),
+    ];
+    if (!keys.length) return;
+    setIsMoving(true);
+    try {
+      const next = await moveSiteReportDays(siteId, reportType, month, {
+        base_revision: payload.revision,
+        target_site_id: targetSiteId,
+        days: keys.map(splitCellKey),
+        show_other_site_names: showOtherSiteNamesRef.current,
+      });
+      const moved = next.moved_days ?? 0;
+      const targetName = moveSiteOptions.find((s) => s.id === targetSiteId)?.name ?? '';
+      setPayload(next);
+      setServerErrors({});
+      showToast(
+        moved === 0
+          ? 'לא היו ימים להעביר'
+          : targetSiteId === siteId
+            ? (moved === 1 ? 'היום הועבר לאתר הזה' : `${moved} ימים הועברו לאתר הזה`)
+            : (moved === 1 ? `היום הועבר לאתר ${targetName}` : `${moved} ימים הועברו לאתר ${targetName}`),
+        moved === 0 ? 'info' : 'success',
+      );
+    } catch (err: any) {
+      if (err?.response?.status === 409) {
+        setIsStale(true);
+        showToast('הדוח עודכן על ידי משתמש אחר. יש לטעון את הגרסה העדכנית ולנסות שוב.', 'error');
+      } else {
+        showToast(err?.response?.data?.message || 'שגיאה בהעברת הימים', 'error');
+      }
+    } finally {
+      setIsMoving(false);
+      refocusGrid();
+    }
   };
 
   const applyPopoverValue = () => {
@@ -1153,6 +1221,24 @@ export default function SiteReportEditorPage() {
               <div data-testid="cell-error" className="rounded-md bg-red-50 border border-red-200 text-red-800 px-2.5 py-1.5 text-xs">{selectedError}</div>
             )}
 
+            <MoveDaysControl
+              key={`${selectionSignature}|${payload?.revision ?? 0}`}
+              sites={moveSiteOptions}
+              reportSiteId={siteId}
+              elsewhere={elsewhereTargets.flatMap((key) => lookups.elsewhere.get(key) ?? [])}
+              hereCount={hereDataTargets.length}
+              single={!isMultiTarget}
+              describeValue={(day) => {
+                const text = describeDayValue(day.value, statusLabels);
+                return day.value.hours !== null ? `${text} שעות` : text;
+              }}
+              blockedReason={isDirty ? 'יש לשמור את השינויים בדוח לפני העברת ימים בין אתרים.' : null}
+              busy={isMoving}
+              onMove={(targetSiteId) => { void moveDays(targetSiteId); }}
+            />
+
+            {editableTargets.length > 0 && (
+            <>
             <form
               className="flex items-center gap-2"
               onSubmit={(event) => { event.preventDefault(); applyPopoverValue(); }}
@@ -1162,7 +1248,7 @@ export default function SiteReportEditorPage() {
                 dir="auto"
                 value={popoverValue}
                 onChange={(event) => setPopoverValue(event.target.value)}
-                placeholder={isMultiTarget ? 'שעות לכל התאים, למשל 8.5' : `שעות${selectedView?.text ? ` (כעת: ${selectedView.text})` : ', למשל 8.5'}`}
+                placeholder={isMultiTarget ? (elsewhereTargets.length ? (editableTargets.length === 1 ? 'שעות לתא של האתר הזה' : `שעות ל-${editableTargets.length} התאים של האתר הזה`) : 'שעות לכל התאים, למשל 8.5') : `שעות${selectedView?.text ? ` (כעת: ${selectedView.text})` : ', למשל 8.5'}`}
                 className="flex-1 min-w-0 h-8 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
               />
               <button
@@ -1193,6 +1279,8 @@ export default function SiteReportEditorPage() {
                 ריק
               </button>
             </div>
+            </>
+            )}
 
             {isMultiTarget && resettableTargets.length > 0 && (
               <button type="button" onClick={() => { resetCells(resettableTargets); refocusGrid(); }} className="text-xs font-semibold text-slate-600 dark:text-slate-300 underline">
@@ -1200,7 +1288,7 @@ export default function SiteReportEditorPage() {
               </button>
             )}
 
-            {!isMultiTarget && selectedKey && (
+            {!isMultiTarget && selectedKey && !lookups.elsewhere.has(selectedKey) && (
               <>
                 {selectedAdjustment && (
                   <div className="rounded-md bg-sky-50 border border-sky-200 text-sky-900 px-2.5 py-1.5 text-xs space-y-0.5">

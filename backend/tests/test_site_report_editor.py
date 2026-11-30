@@ -591,6 +591,157 @@ class SiteReportEditorTests(unittest.TestCase):
         self.assertIn('באתר אחר', saved.get_json()['message'])
         self.assertEqual(self._summary_sheet()['B12'].value, 'עבד באתר אחר')
 
+    # --- days counted at another site: shown, locked, and movable ---
+
+    def _other_site(self):
+        return Site.query.filter_by(business_id=self.business_id, site_name='Second Site').one()
+
+    def _move(self, days, target_site_id, revision=0, headers=None, site_id=None):
+        return self.client.post(f'{self._url(site_id=site_id)}/move-days', headers=headers or self.headers, json={
+            'processing_month': MONTH, 'base_revision': revision, 'target_site_id': str(target_site_id),
+            'days': [{'employee_id': employee_id, 'day': day} for employee_id, day in days],
+        })
+
+    def _entry(self, day, card=None):
+        db.session.expire_all()
+        return WorkCardDayEntry.query.filter_by(work_card_id=(card or self.card).id, day_of_month=day).one()
+
+    def test_preview_says_where_an_other_site_day_is(self):
+        self._lend_alice_to_another_site()
+        payload = self._get()
+        self.assertEqual(payload['days_at_other_sites'], [{
+            'employee_id': self.alice_id, 'day': 10, 'site_id': str(self._other_site().id),
+            'site_name': 'Second Site', 'value': {'hours': 8.0, 'status': None},
+        }])
+        # The Salary report shows no marker for such a day, but it is just as locked.
+        self.assertEqual(len(self._get('salary')['days_at_other_sites']), 1)
+
+    def test_typing_over_an_other_site_day_is_still_refused(self):
+        self._lend_alice_to_another_site()
+        response = self._put(cells=[{'employee_id': self.alice_id, 'day': 10, 'value': 5}])
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.get_json()['data']['errors'][0]['message'], svc.OTHER_SITE_DAY_MESSAGE)
+        self.assertEqual(float(self._entry(10).total_hours), 8)
+        self.assertIsNotNone(self._entry(10).attributed_site_id)
+
+    def test_moving_an_other_site_day_here_keeps_its_hours_and_unlocks_it(self):
+        self._lend_alice_to_another_site()
+        other_id = self._other_site().id
+
+        response = self._move([(self.alice_id, 10)], self.site_id)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        payload = response.get_json()['data']
+        self.assertEqual((payload['moved_days'], payload['skipped_days']), (1, 0))
+        self.assertEqual(payload['days_at_other_sites'], [])
+        self.assertEqual(self._cell(payload, 12, 2)['value'], 8)
+        self.assertEqual(payload['revision'], 1)
+
+        entry = self._entry(10)
+        self.assertIsNone(entry.attributed_site_id)   # the card's own site
+        self.assertEqual(float(entry.total_hours), 8)
+        self.assertEqual(entry.source, 'MANUAL')
+        self.assertEqual(db.session.get(WorkCard, self.card.id).review_status, 'APPROVED')
+        # The other site's report changed too, so its revision moves on.
+        self.assertEqual(svc.get_revision(other_id, date(2026, 2, 1)), 1)
+        self.assertEqual(self._summary_sheet()['B12'].value, 8)
+
+        event = AuditEvent.query.filter_by(business_id=self.business_id, event_type='REPORT_DAY_MOVED').one()
+        self.assertEqual(event.event_metadata['day'], 10)
+        self.assertEqual(event.event_metadata['from_site_name'], 'Second Site')
+        self.assertEqual(event.event_metadata['to_site_id'], str(self.site_id))
+        self.assertEqual(event.event_metadata['value'], {'hours': 8.0, 'status': None})
+
+        # Now it is an ordinary day of this report.
+        saved = self._put(cells=[{'employee_id': self.alice_id, 'day': 10, 'value': 6}], revision=1)
+        self.assertEqual(saved.status_code, 200, saved.get_data(as_text=True))
+        self.assertEqual(float(self._entry(10).total_hours), 6)
+
+    def test_sending_a_day_to_another_site_moves_it_between_the_reports(self):
+        self._lend_alice_to_another_site()
+        other_id = self._other_site().id
+
+        response = self._move([(self.alice_id, 2), (self.alice_id, 4)], other_id)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        payload = response.get_json()['data']
+        self.assertEqual((payload['moved_days'], payload['skipped_days']), (2, 0))
+        self.assertEqual(self._cell(payload, 4, 2)['value'], 'עבד באתר אחר')
+        self.assertEqual(
+            [(d['day'], d['value']) for d in payload['days_at_other_sites']],
+            [(2, {'hours': 8.0, 'status': None}), (4, {'hours': None, 'status': 'SICK'}), (10, {'hours': 8.0, 'status': None})],
+        )
+        self.assertEqual(self._entry(2).attributed_site_id, other_id)
+        self.assertEqual(float(self._entry(2).total_hours), 8)
+        self.assertEqual(self._entry(4).day_status, 'SICK')
+
+        # The hours left this site's report and reached the other one's.
+        self.assertEqual(self._summary_sheet()['B4'].value, 'עבד באתר אחר')
+        other_sheet = self._sheet(f'/api/sites/{other_id}/summary/export?processing_month={MONTH}')
+        self.assertEqual(other_sheet['B4'].value, 8)
+
+    def test_move_skips_blank_days_and_days_already_at_the_target(self):
+        response = self._move([(self.alice_id, 2), (self.alice_id, 20), (self.bob_id, 2)], self.site_id)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        payload = response.get_json()['data']
+        self.assertEqual((payload['moved_days'], payload['skipped_days']), (0, 3))
+        self.assertEqual(payload['revision'], 0)
+        self.assertEqual(self._entry(2).source, 'EXTRACTED')
+        self.assertEqual(AuditEvent.query.filter_by(business_id=self.business_id, event_type='REPORT_DAY_MOVED').count(), 0)
+
+    def test_move_is_refused_for_a_stale_report_and_for_days_outside_it(self):
+        self._lend_alice_to_another_site()
+        other_id = self._other_site().id
+
+        stale = self._move([(self.alice_id, 10)], self.site_id, revision=7)
+        self.assertEqual(stale.status_code, 409)
+
+        stranger = Employee(business_id=self.business_id, site_id=other_id, full_name='Not Here',
+                            passport_id=f'N{uuid.uuid4().hex[:8]}', is_active=True)
+        db.session.add(stranger)
+        db.session.commit()
+        outside = self._move([(self.alice_id, 10), (str(stranger.id), 3)], self.site_id)
+        self.assertEqual(outside.status_code, 422)
+
+        self.assertEqual(self._move([(self.alice_id, 10)], self.foreign_site.id).status_code, 404)
+        viewer = {'Authorization': f'Bearer {encode_auth_token(self.viewer.id)}'}
+        self.assertEqual(self._move([(self.alice_id, 10)], self.site_id, headers=viewer).status_code, 403)
+
+        # Nothing moved in any of them.
+        self.assertEqual(self._entry(10).attributed_site_id, other_id)
+        self.assertEqual(svc.get_revision(self.site_id, date(2026, 2, 1)), 0)
+
+    def test_employee_moved_to_this_site_brings_days_from_the_card_left_at_the_old_one(self):
+        """The employee import moved Bob here after his card was filed under the
+        old site: every day of the card counts there until it is moved."""
+        old = Site(business_id=self.business_id, site_name='Old Site', is_active=True)
+        db.session.add(old)
+        db.session.flush()
+        card = WorkCard(business_id=self.business_id, site_id=old.id, employee_id=self.bob.id,
+                        processing_month=date(2026, 2, 1), source='WHATSAPP', review_status='APPROVED')
+        db.session.add(card)
+        db.session.flush()
+        db.session.add_all([
+            WorkCardDayEntry(work_card_id=card.id, day_of_month=day, total_hours=9, source='EXTRACTED', is_valid=True)
+            for day in (2, 3, 16, 17)
+        ])
+        db.session.commit()
+
+        before = self._get()
+        self.assertEqual([d['day'] for d in before['days_at_other_sites']], [2, 3, 16, 17])
+        self.assertEqual({d['site_name'] for d in before['days_at_other_sites']}, {'Old Site'})
+
+        # The split: he was at the old site until the 15th, here from the 16th.
+        response = self._move([(self.bob_id, 16), (self.bob_id, 17)], self.site_id)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        payload = response.get_json()['data']
+        self.assertEqual(payload['moved_days'], 2)
+        self.assertEqual([d['day'] for d in payload['days_at_other_sites']], [2, 3])
+        self.assertEqual(self._entry(16, card).attributed_site_id, self.site_id)
+        self.assertIsNone(self._entry(2, card).attributed_site_id)
+
+        sheet = self._summary_sheet()
+        self.assertEqual(sheet['C18'].value, 9)                 # day 16, here
+        self.assertEqual(sheet['C4'].value, 'עבד באתר אחר')     # day 2, still at the old site
+
     def test_salary_report_ignores_the_names_option(self):
         self._lend_alice_to_another_site()
         response = self.client.get(

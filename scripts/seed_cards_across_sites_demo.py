@@ -20,6 +20,10 @@ admin@example.com logs into (code `automatehq`), all for November 2026:
      shows "עבד באתר אחר" on every worked day, and the pane shows the card.
   F  always at OLD, card at OLD — so the OLD site has a report of its own.
 
+The same data shows moving days between sites from the report: a day counted at
+the old site is locked in the NEW report ("עבד באתר אחר") until the cell popover
+moves it here; a day counted here can be sent to another site the same way.
+
 No AI call is made: extraction records and day entries are written directly.
 
 Usage (from repo root):

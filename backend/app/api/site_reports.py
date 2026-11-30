@@ -10,6 +10,7 @@ Shares the ``/api/sites`` prefix with the sites blueprint.
 """
 import logging
 from datetime import datetime
+from uuid import UUID
 
 from flask import Blueprint, g, request
 
@@ -115,7 +116,8 @@ def save_site_report(site_id, report_type):
             message = ("ערכים בדוח שונו במקום אחר במערכת מאז שהדוח נפתח. "
                        "דבר לא נשמר — טענו את הגרסה העדכנית ונסו שוב.")
         elif reasons == {svc.OTHER_SITE_DAY_MESSAGE}:
-            message = "חלק מהימים רשומים לעובד באתר אחר ולא ניתן לערוך אותם מדוח זה. דבר לא נשמר."
+            message = ("חלק מהימים רשומים לעובד באתר אחר. כדי לערוך אותם כאן יש להעביר אותם "
+                       "קודם לאתר הזה. דבר לא נשמר.")
         elif stale:
             message = ("חלק מהערכים שונו במקום אחר במערכת מאז שהדוח נפתח, וחלק אינם תקינים. "
                        "דבר לא נשמר.")
@@ -142,3 +144,68 @@ def save_site_report(site_id, report_type):
     # Employees with no work card whose days were just filled got a manual card.
     payload['created_manual_cards'] = saved['created_manual_cards']
     return api_response(data=payload, message="השינויים נשמרו")
+
+
+@site_reports_bp.route('/<uuid:site_id>/reports/<report_type>/move-days', methods=['POST'])
+@token_required
+@role_required('ADMIN')
+def move_site_report_days(site_id, report_type):
+    """Change which site employee-days count toward (hours and status are kept).
+
+    Body: {processing_month, base_revision, target_site_id, days: [{employee_id, day}]}
+    """
+    if not svc.is_enabled():
+        return _disabled_response()
+    data = request.get_json(silent=True) or {}
+    site, month, error = _resolve(site_id, report_type, data.get('processing_month'))
+    if error:
+        return error
+    base_revision = data.get('base_revision')
+    if isinstance(base_revision, bool) or not isinstance(base_revision, int):
+        return api_response(status_code=400, message="base_revision is required", error="Bad Request")
+    try:
+        target_site = site_repo.get_by_id(UUID(str(data.get('target_site_id'))))
+    except (ValueError, AttributeError, TypeError):
+        target_site = None
+    if not target_site or target_site.business_id != g.business_id:
+        return api_response(status_code=404, message="אתר היעד לא נמצא", error="Not Found")
+
+    try:
+        moved = svc.move_report_days(
+            business_id=g.business_id,
+            site=site,
+            month=month,
+            base_revision=base_revision,
+            days=data.get('days'),
+            target_site=target_site,
+            user_id=g.current_user.id,
+        )
+    except svc.ReportConflict as e:
+        return api_response(
+            status_code=409,
+            message="הדוח עודכן על ידי משתמש אחר מאז שנפתח. הימים לא הועברו.",
+            error="Conflict",
+            data={'current_revision': e.current_revision},
+        )
+    except svc.ReportValidationError as e:
+        return api_response(
+            status_code=422,
+            message="לא ניתן להעביר את הימים שנבחרו. דבר לא השתנה.",
+            error="Validation Error",
+            data={'errors': e.errors},
+        )
+    except Exception as e:
+        logger.exception("Failed to move report days for site %s", site_id)
+        return api_response(status_code=500, message="שגיאה בהעברת הימים", error=str(e))
+
+    try:
+        payload = svc.build_report_payload(
+            site, month, report_type, g.business_id,
+            show_other_site_names=data.get('show_other_site_names') is True,
+        )
+    except Exception as e:
+        logger.exception("Moved days, but failed to rebuild report preview for site %s", site_id)
+        return api_response(status_code=500, message="הימים הועברו אך טעינת הדוח נכשלה", error=str(e))
+    payload['moved_days'] = moved['moved']
+    payload['skipped_days'] = moved['skipped']
+    return api_response(data=payload, message="הימים הועברו")
