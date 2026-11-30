@@ -8,8 +8,13 @@ interface EmployeeCardsViewProps {
   cards: WorkCard[];
   loading?: boolean;
   error?: boolean;
-  /** Shown when the employee has no card at this site this month. */
+  /** Shown when the employee has no card this month. */
   emptyMessage?: string;
+  /**
+   * The site of the report the cards are shown beside. A card uploaded under
+   * another site (the employee changed site since) is labelled with that site.
+   */
+  reportSiteId?: string;
   className?: string;
   /** Report-editor actions on the employee's cards; omitted in read-only viewers. */
   actions?: EmployeeCardActions;
@@ -50,14 +55,19 @@ function formatUploaded(iso: string | undefined) {
  * picks the one shown large below.
  */
 export default function EmployeeCardsView({
-  cards, loading, error, emptyMessage = 'אין כרטיס עבודה לעובד זה באתר בחודש זה.', className = '', actions,
+  cards, loading, error, emptyMessage = 'אין כרטיס עבודה לעובד זה בחודש זה.', reportSiteId, className = '', actions,
 }: EmployeeCardsViewProps) {
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState<'approve' | 'complete' | null>(null);
+  /** Approving a card of another site is asked about first. */
+  const [confirmingApprove, setConfirmingApprove] = useState(false);
   const cardIds = useMemo(() => cards.map((c) => c.id), [cards]);
   // A different employee (or a reloaded list) starts at the card the report uses.
   const signature = cardIds.join(',');
-  useEffect(() => setIndex(0), [signature]);
+  useEffect(() => {
+    setIndex(0);
+    setConfirmingApprove(false);
+  }, [signature]);
   const images = useWorkCardImages(cardIds);
 
   if (loading) {
@@ -98,11 +108,23 @@ export default function EmployeeCardsView({
   const image = images[card.id] ?? { status: 'loading' as const };
   const isManual = card.source === 'MANUAL';
   const multiple = cards.length > 1;
+  /** The site a card was uploaded under, when it is not the report's site. */
+  const otherSiteOf = (c: WorkCard): string | null => {
+    if (!reportSiteId || !c.site_id || c.site_id === reportSiteId) return null;
+    return c.site?.site_name || 'אתר אחר';
+  };
+  const cardOtherSite = otherSiteOf(card);
 
   // Same choice as the review screen: the newest card still waiting for review.
   const pendingCard = cards.find((c) => c.review_status === 'NEEDS_REVIEW') ?? null;
   const allManual = cards.every((c) => c.source === 'MANUAL');
   const monthCompleted = cards.some((c) => c.completes_month);
+  const pendingOtherSite = pendingCard ? otherSiteOf(pendingCard) : null;
+  const approve = () => {
+    if (!actions || !pendingCard) return;
+    setConfirmingApprove(false);
+    void run('approve', () => actions.onApprove(pendingCard, allManual));
+  };
   const run = async (kind: 'approve' | 'complete', action: () => Promise<void>) => {
     if (busy) return;
     setBusy(kind);
@@ -153,6 +175,7 @@ export default function EmployeeCardsView({
             {cards.map((c, i) => {
               const thumb = images[c.id];
               const isActive = i === active;
+              const thumbOtherSite = otherSiteOf(c);
               return (
                 <button
                   key={c.id}
@@ -161,7 +184,7 @@ export default function EmployeeCardsView({
                   aria-selected={isActive}
                   data-testid={`work-card-thumb-${i}`}
                   onClick={() => setIndex(i)}
-                  title={`כרטיס ${i + 1} · ${REVIEW_STATUS_LABELS[c.review_status]}${c.original_filename ? ` · ${c.original_filename}` : ''}${i === 0 ? ' · השעות בדוח נלקחות מכרטיס זה' : ''}`}
+                  title={`כרטיס ${i + 1} · ${REVIEW_STATUS_LABELS[c.review_status]}${c.original_filename ? ` · ${c.original_filename}` : ''}${thumbOtherSite ? ` · הועלה באתר: ${thumbOtherSite}` : ''}${i === 0 ? ' · השעות בדוח נלקחות מכרטיס זה' : ''}`}
                   className={`relative shrink-0 w-16 h-16 rounded-lg overflow-hidden border-2 transition-colors ${
                     isActive
                       ? 'border-primary ring-2 ring-primary/30'
@@ -183,8 +206,9 @@ export default function EmployeeCardsView({
                       <span className="material-symbols-outlined text-[12px]">table_view</span>
                     </span>
                   )}
-                  <span className="absolute bottom-0 left-0 right-0 bg-slate-900/70 text-white text-[10px] leading-tight text-center tabular-nums">
+                  <span className={`absolute bottom-0 left-0 right-0 text-white text-[10px] leading-tight text-center tabular-nums ${thumbOtherSite ? 'bg-sky-700/90' : 'bg-slate-900/70'}`}>
                     {i + 1}
+                    {thumbOtherSite && <span className="material-symbols-outlined text-[10px] align-middle ms-0.5">location_on</span>}
                   </span>
                 </button>
               );
@@ -204,6 +228,16 @@ export default function EmployeeCardsView({
             השעות בדוח נלקחות מכרטיס זה
           </span>
         )}
+        {cardOtherSite && (
+          <span
+            data-testid="card-other-site"
+            title="הכרטיס הועלה תחת אתר אחר מהאתר של הדוח — למשל כשהעובד עבר אתר אחרי ההעלאה"
+            className="inline-flex items-center gap-0.5 px-2 h-5 max-w-full rounded-full border border-sky-200 bg-sky-50 text-sky-800 font-semibold dark:border-sky-800 dark:bg-sky-900/30 dark:text-sky-200"
+          >
+            <span className="material-symbols-outlined text-[14px]">location_on</span>
+            <span className="truncate">הועלה באתר: {cardOtherSite}</span>
+          </span>
+        )}
         {card.original_filename && <span className="truncate max-w-[14rem]" title={card.original_filename}>{card.original_filename}</span>}
         {formatUploaded(card.created_at) && <span>הועלה {formatUploaded(card.created_at)}</span>}
       </div>
@@ -215,7 +249,7 @@ export default function EmployeeCardsView({
               type="button"
               data-testid="approve-employee-month"
               disabled={busy !== null || Boolean(actions.approveBlockedReason)}
-              onClick={() => { void run('approve', () => actions.onApprove(pendingCard, allManual)); }}
+              onClick={() => { if (pendingOtherSite) setConfirmingApprove(true); else approve(); }}
               title={
                 actions.approveBlockedReason
                 || (allManual
@@ -252,6 +286,38 @@ export default function EmployeeCardsView({
               {busy === 'complete' ? 'מעדכן…' : 'הדוח משלים את החודש'}
             </button>
           )}
+        </div>
+      )}
+
+      {actions && pendingCard && pendingOtherSite && confirmingApprove && (
+        <div
+          role="alertdialog"
+          aria-label="אישור כרטיס מאתר אחר"
+          data-testid="approve-other-site-confirm"
+          className="shrink-0 mx-3 mb-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900 dark:border-sky-800 dark:bg-sky-900/30 dark:text-sky-100"
+        >
+          <p>
+            הכרטיס שממתין לאישור הועלה באתר <span className="font-bold">{pendingOtherSite}</span>, ולא באתר של הדוח הזה.
+            האישור יחול על הכרטיס שם, בדיוק כמו אישור ממסך סקירת הכרטיסים של אותו אתר.
+          </p>
+          <div className="mt-2 flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="approve-other-site-yes"
+              disabled={busy !== null || Boolean(actions.approveBlockedReason)}
+              onClick={approve}
+              className="inline-flex items-center px-2.5 h-7 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold disabled:opacity-50"
+            >
+              אשר בכל זאת
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmingApprove(false)}
+              className="inline-flex items-center px-2.5 h-7 rounded-lg border border-sky-200 dark:border-sky-700 font-semibold hover:bg-sky-100 dark:hover:bg-sky-900/50"
+            >
+              ביטול
+            </button>
+          </div>
         </div>
       )}
 

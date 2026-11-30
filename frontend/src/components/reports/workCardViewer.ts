@@ -46,10 +46,9 @@ export interface SiteMonthCards {
 const EMPTY: SiteMonthCards = { status: 'loading', byEmployee: new Map(), employees: [] };
 
 /**
- * Every work card of a site for a month, grouped per employee in report order.
- * Change ``version`` to reload after something that may have created, approved
- * or changed a card (a report save creates a manual card for an employee who
- * had none).
+ * Every work card filed under a site for a month, grouped per employee. The
+ * viewer tab uses it for its employee picker; the cards actually shown come
+ * from ``useEmployeeMonthCards``, which is not limited to one site.
  */
 export function useSiteMonthCards(
   siteId: string, month: string, enabled = true, version: string | number = 0,
@@ -101,6 +100,70 @@ export function useSiteMonthCards(
     };
   }, [siteId, month, enabled, version]);
 
+  return state;
+}
+
+export interface EmployeeMonthCards {
+  status: 'loading' | 'ready' | 'error';
+  /** In report order: the first card is the one the report's hours come from. */
+  cards: WorkCard[];
+}
+
+const NO_CARDS: WorkCard[] = [];
+
+/**
+ * An employee's work cards for a month across every site, in report order,
+ * each with its ``site``. The report picks an employee's card regardless of
+ * the site it was uploaded under (an employee who changed site keeps the card
+ * at the old one), so the cards beside the report must not be limited to the
+ * report's site either.
+ *
+ * Loaded per employee and remembered, so going back to an employee is instant.
+ * Change ``version`` after something that may have created, approved or
+ * changed a card: remembered cards stay on screen while they are reloaded.
+ */
+export function useEmployeeMonthCards(
+  employeeId: string | null | undefined, month: string, enabled = true, version: string | number = 0,
+): EmployeeMonthCards {
+  const cache = useRef<{ month: string; byEmployee: Map<string, { version: string | number; cards: WorkCard[] }> }>(
+    { month, byEmployee: new Map() },
+  );
+  if (cache.current.month !== month) cache.current = { month, byEmployee: new Map() };
+
+  const key = employeeId && month ? `${employeeId}|${month}` : '';
+  const [state, setState] = useState<EmployeeMonthCards & { key: string }>({ key: '', status: 'loading', cards: NO_CARDS });
+
+  useEffect(() => {
+    if (!enabled || !employeeId || !month) return undefined;
+    const store = cache.current.byEmployee;
+    const known = store.get(employeeId);
+    if (known?.version === version) {
+      setState({ key, status: 'ready', cards: known.cards });
+      return undefined;
+    }
+    setState(known ? { key, status: 'ready', cards: known.cards } : { key, status: 'loading', cards: NO_CARDS });
+    let cancelled = false;
+    getWorkCards({ employee_id: employeeId, processing_month: month, include_site: true })
+      .then((cards) => {
+        const sorted = sortCardsLikeReport(cards.filter((card) => card.employee_id === employeeId));
+        store.set(employeeId, { version, cards: sorted });
+        if (!cancelled) setState({ key, status: 'ready', cards: sorted });
+      })
+      .catch(() => {
+        if (!cancelled) setState({ key, status: 'error', cards: NO_CARDS });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [employeeId, month, enabled, version, key]);
+
+  if (!key) return { status: 'ready', cards: NO_CARDS };
+  // The employee just changed and the effect has not run yet: never show the
+  // previous employee's cards under the new name.
+  if (state.key !== key) {
+    const known = cache.current.byEmployee.get(employeeId as string);
+    return known ? { status: 'ready', cards: known.cards } : { status: 'loading', cards: NO_CARDS };
+  }
   return state;
 }
 

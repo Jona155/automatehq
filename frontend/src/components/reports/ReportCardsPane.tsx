@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import EmployeeCardsView, { type EmployeeCardActions } from './EmployeeCardsView';
-import type { CardEmployee, SiteMonthCards } from './workCardViewer';
+import { useEmployeeMonthCards, type CardEmployee } from './workCardViewer';
 
 export const CARDS_PANE_MIN_WIDTH = 280;
 /** Room the report grid always keeps next to the pane. */
@@ -9,7 +9,11 @@ const GRID_MIN_WIDTH = 360;
 interface ReportCardsPaneProps {
   /** The employee the report selection is on (null before any selection). */
   employee: CardEmployee | null;
-  cards: SiteMonthCards;
+  /** The report's site: a card uploaded under another site is labelled with it. */
+  siteId: string;
+  month: string;
+  /** Changes when the cards may have changed (a save, an approval). */
+  cardsVersion: string | number;
   width: number;
   onWidthChange: (width: number, done: boolean) => void;
   /** Link of the viewer tab, and the tab it opens in (reused on later clicks). */
@@ -27,7 +31,7 @@ interface ReportCardsPaneProps {
  * site and month so a pin does not outlive the sheet it was made on.
  */
 export default function ReportCardsPane({
-  employee, cards, width, onWidthChange, popOutHref, popOutTarget, onClose, actionsFor,
+  employee, siteId, month, cardsVersion, width, onWidthChange, popOutHref, popOutTarget, onClose, actionsFor,
 }: ReportCardsPaneProps) {
   const [pinned, setPinned] = useState<CardEmployee | null>(null);
   const shown = pinned ?? employee;
@@ -60,7 +64,7 @@ export default function ReportCardsPane({
     window.addEventListener('pointerup', onUp);
   }, [onWidthChange, width]);
 
-  const shownCards = shown ? cards.byEmployee.get(shown.id) ?? [] : [];
+  const cards = useEmployeeMonthCards(shown?.id, month, true, cardsVersion);
 
   return (
     <aside
@@ -128,9 +132,10 @@ export default function ReportCardsPane({
 
       {shown ? (
         <EmployeeCardsView
-          cards={shownCards}
+          cards={cards.cards}
           loading={cards.status === 'loading'}
           error={cards.status === 'error'}
+          reportSiteId={siteId}
           className="flex-1 min-h-0"
           actions={actionsFor?.(shown.id)}
         />

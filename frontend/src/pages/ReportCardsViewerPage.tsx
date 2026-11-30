@@ -5,6 +5,7 @@ import EmployeeCardsView from '../components/reports/EmployeeCardsView';
 import SearchableSelect from '../components/SearchableSelect';
 import {
   openCardsChannel,
+  useEmployeeMonthCards,
   useSiteMonthCards,
   viewerUrl,
   type CardEmployee,
@@ -34,7 +35,10 @@ export default function ReportCardsViewerPage() {
   const month = searchParams.get('month') ?? '';
   const employeeId = searchParams.get('employee');
 
+  // The picker lists the employees with a card filed under this site; the cards
+  // shown for the chosen employee are theirs from every site.
   const cards = useSiteMonthCards(siteId, month);
+  const employeeCards = useEmployeeMonthCards(employeeId, month);
   const [siteName, setSiteName] = useState('');
   const [follow, setFollow] = useState(readFollowPreference);
   const followRef = useRef(follow);
@@ -152,7 +156,7 @@ export default function ReportCardsViewerPage() {
   const options = useMemo(() => {
     const list = employees.map((e) => ({ value: e.id, label: e.passport_id ? `${e.full_name} · ${e.passport_id}` : e.full_name }));
     if (current && !employees.some((e) => e.id === current.id)) {
-      list.unshift({ value: current.id, label: `${current.full_name} (ללא כרטיס)` });
+      list.unshift({ value: current.id, label: `${current.full_name} (ללא כרטיס באתר זה)` });
     }
     return list;
   }, [employees, current]);
@@ -239,9 +243,10 @@ export default function ReportCardsViewerPage() {
                 </div>
               )}
               <EmployeeCardsView
-                cards={employeeId ? cards.byEmployee.get(employeeId) ?? [] : []}
-                loading={cards.status === 'loading'}
-                error={cards.status === 'error'}
+                cards={employeeCards.cards}
+                loading={employeeCards.status === 'loading'}
+                error={employeeCards.status === 'error'}
+                reportSiteId={siteId}
                 className="flex-1 min-h-0"
               />
             </>
