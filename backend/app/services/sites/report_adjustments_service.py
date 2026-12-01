@@ -29,6 +29,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from ...extensions import db
 from ...models.audit import AuditEvent
 from ...models.report_adjustments import ReportAdjustment, ReportNote, ReportRevision
+from ...models.sites import Site
 from ...models.users import User
 from ...models.work_cards import WorkCard, WorkCardDayEntry, day_entry_has_data
 from ...utils import utc_now
@@ -44,7 +45,7 @@ from .report_model import REPORT_SALARY, REPORT_SUMMARY, REPORT_TYPES, build_rep
 MAX_NOTE_LENGTH = 2000
 MANUAL_CARD_SOURCE = 'MANUAL'
 HUMAN_ENTRY_SOURCE = 'MANUAL'
-OTHER_SITE_DAY_MESSAGE = 'יום זה רשום לעובד באתר אחר. יש לערוך אותו בדוח של אותו אתר.'
+OTHER_SITE_DAY_MESSAGE = 'יום זה רשום לעובד באתר אחר. כדי לערוך אותו כאן יש להעביר אותו קודם לאתר הזה.'
 NOTE_WITHOUT_CARD_MESSAGE = 'לעובד אין כרטיס עבודה בחודש זה. יש למלא קודם שעות או סטטוס, ואז ניתן להוסיף הערה.'
 STALE_VALUE_MESSAGE = 'הערך בתא השתנה במקום אחר במערכת מאז שהדוח נפתח. יש לרענן את הדוח ולנסות שוב.'
 SATURDAY_LABEL = 'שבת'
@@ -316,6 +317,8 @@ def build_report_payload(site, month, report_type, business_id, show_other_site_
         'model': build_report_model(report_type, site, site_data, month, other_site_labels),
         'has_other_site_days': has_other_site_days,
         'show_other_site_names': show_other_site_names,
+        # Days counted at another site: not editable here until moved here.
+        'days_at_other_sites': days_at_other_sites(business_id, site, month, [emp.id for emp in employees]),
         'adjustments': adjustments,
         # The note of a cell is the work card's day comment (plus any legacy
         # report note still waiting to be migrated, as the export shows it).
@@ -434,6 +437,160 @@ class _DayWriter:
             card.approved_through_day = max(card.approved_through_day or 0, day)
         db.session.flush()
         return card
+
+
+# --- days counted at another site ---------------------------------------------
+
+def _entry_value(entry):
+    if entry.day_status:
+        return {'hours': None, 'status': entry.day_status}
+    return _normalise_value({'hours': float(entry.total_hours) if entry.total_hours is not None else None})
+
+
+def _site_names(business_id, site_ids):
+    if not site_ids:
+        return {}
+    return {
+        row.id: row.site_name
+        for row in Site.query.filter(Site.business_id == business_id, Site.id.in_(list(site_ids))).all()
+    }
+
+
+def days_at_other_sites(business_id, site, month, employee_ids):
+    """The employees' days this month that hold data counted at another site:
+    ``[{employee_id, day, site_id, site_name, value}]``.
+
+    These are exactly the days ``_DayWriter`` refuses to write. An employee has
+    one entry per day, so a value typed here would take the day away from the
+    other site's report without anyone choosing that. The editor shows where
+    each such day is and lets the user move it here (``move_report_days``).
+    """
+    cards = {card.id: card for card in _DayWriter(business_id, site, month, employee_ids).cards.values()}
+    if not cards:
+        return []
+    entries = (
+        WorkCardDayEntry.query
+        .join(WorkCard, WorkCard.id == WorkCardDayEntry.work_card_id)
+        .filter(
+            WorkCardDayEntry.work_card_id.in_(list(cards)),
+            db.func.coalesce(WorkCardDayEntry.attributed_site_id, WorkCard.site_id) != site.id,
+        )
+        .all()
+    )
+    found = []
+    for entry in entries:
+        if not day_entry_has_data(entry):
+            continue
+        card = cards[entry.work_card_id]
+        found.append((str(card.employee_id), entry.day_of_month, entry.attributed_site_id or card.site_id, entry))
+    names = _site_names(business_id, {site_id for _, _, site_id, _ in found})
+    return [
+        {
+            'employee_id': employee_key, 'day': day, 'site_id': str(site_id),
+            'site_name': names.get(site_id), 'value': _entry_value(entry),
+        }
+        for employee_key, day, site_id, entry in sorted(found, key=lambda item: (item[0], item[1]))
+    ]
+
+
+def move_report_days(*, business_id, site, month, base_revision, days, target_site, user_id):
+    """Make ``target_site`` the site employee-days count toward.
+
+    ``days``: [{employee_id, day}] of employees shown in ``site``'s report. Only
+    the site changes: the hours, status and comment stay as they are, as with
+    the per-day site choice of the review screen. It works in both directions —
+    a day counted elsewhere is brought to this report's site, a day counted
+    here is sent to another one. A day with nothing recorded, or already at the
+    target, is skipped.
+
+    A moved day is a human decision (``source`` becomes manual, so a later
+    automatic extraction does not undo it). The card's approval is left alone,
+    as for any report edit.
+
+    All-or-nothing. Returns ``{'revision', 'moved', 'skipped'}``.
+    """
+    if not isinstance(days, list) or not days:
+        raise ReportValidationError([{'message': 'יש לבחור ימים להעברה'}])
+
+    try:
+        revision = _lock_revision(business_id, site.id, month)
+        if revision.revision != base_revision:
+            raise ReportConflict(revision.revision)
+
+        # Legacy overlays become real data first; otherwise a moved day would
+        # leave its old overlay behind on this report.
+        migrated = apply_pending_adjustments(business_id, site, month)
+        changed = any(item['outcome'] in ('applied', 'already_matches') for item in migrated)
+
+        employees = {str(emp.id): emp for emp in _load_source(business_id, site, month)['employees']}
+        days_in_month = calendar.monthrange(month.year, month.month)[1]
+        errors = []
+        wanted = {}
+        for item in days:
+            employee_key = str(item.get('employee_id')) if isinstance(item, dict) else None
+            day = item.get('day') if isinstance(item, dict) else None
+            if employee_key not in employees:
+                errors.append({'employee_id': employee_key, 'day': day, 'message': 'העובד אינו מופיע בדוח זה'})
+            elif isinstance(day, bool) or not isinstance(day, int) or not 1 <= day <= days_in_month:
+                errors.append({'employee_id': employee_key, 'day': day, 'message': 'יום לא תקין'})
+            else:
+                wanted[(employee_key, day)] = employees[employee_key]
+        if errors:
+            raise ReportValidationError(errors)
+
+        writer = _DayWriter(business_id, site, month, list({emp.id for emp in wanted.values()}))
+        cards = {card.id: card for card in writer.cards.values()}
+        entries = {}
+        if cards:
+            for entry in WorkCardDayEntry.query.filter(
+                WorkCardDayEntry.work_card_id.in_(list(cards)),
+                WorkCardDayEntry.day_of_month.in_(list({day for _, day in wanted})),
+            ).all():
+                entries[(str(cards[entry.work_card_id].employee_id), entry.day_of_month)] = entry
+
+        moves = []
+        for (employee_key, day), employee in sorted(wanted.items(), key=lambda item: item[0]):
+            entry = entries.get((employee_key, day))
+            if entry is None or not day_entry_has_data(entry):
+                continue
+            card = cards[entry.work_card_id]
+            from_site_id = entry.attributed_site_id or card.site_id
+            if from_site_id == target_site.id:
+                continue
+            # NULL means "the card's own site"; only a genuine cross-site day is stored.
+            entry.attributed_site_id = None if card.site_id == target_site.id else target_site.id
+            entry.source = HUMAN_ENTRY_SOURCE
+            entry.updated_by_user_id = user_id
+            moves.append((employee, day, from_site_id, entry, card))
+
+        if moves:
+            month_label = month.strftime('%Y-%m')
+            names = _site_names(business_id, {from_site_id for _, _, from_site_id, _, _ in moves} | {target_site.id})
+            for employee, day, from_site_id, entry, card in moves:
+                _audit(business_id, site.id, employee.id, user_id, 'REPORT_DAY_MOVED', {
+                    'processing_month': month_label, 'day': day,
+                    'from_site_id': str(from_site_id), 'from_site_name': names.get(from_site_id),
+                    'to_site_id': str(target_site.id), 'to_site_name': names.get(target_site.id),
+                    'value': _entry_value(entry),
+                }, work_card_id=card.id)
+            changed = True
+            # The other sites' reports changed too: an editor open on one of
+            # them must not save over what it no longer shows.
+            touched = ({from_site_id for _, _, from_site_id, _, _ in moves} | {target_site.id}) - {site.id}
+            for other_site_id in sorted(touched, key=str):
+                other = _lock_revision(business_id, other_site_id, month)
+                other.revision += 1
+                other.updated_by_user_id = user_id
+
+        if changed:
+            revision.revision += 1
+            revision.updated_by_user_id = user_id
+        result = {'revision': revision.revision, 'moved': len(moves), 'skipped': len(wanted) - len(moves)}
+        db.session.commit()
+        return result
+    except Exception:
+        db.session.rollback()
+        raise
 
 
 # --- legacy adjustments -> day entries ---------------------------------------
