@@ -90,7 +90,7 @@ export function CardThumb({ card, onOpen }: { card: HubCard; onOpen: () => void 
       className="text-start rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden hover:border-primary/50 hover:shadow-sm transition"
     >
       <div className="aspect-[3/4] bg-slate-100 dark:bg-slate-900 grid place-items-center overflow-hidden">
-        {isImage && src && <img src={src} alt="" className="w-full h-full object-cover" />}
+        {isImage && src && <img src={src} alt="" className="w-full h-full object-contain" />}
         {isImage && !src && <span className="material-symbols-outlined text-slate-300 animate-pulse text-4xl">image</span>}
         {!isImage && <span className="material-symbols-outlined text-rose-400 text-5xl">picture_as_pdf</span>}
       </div>
