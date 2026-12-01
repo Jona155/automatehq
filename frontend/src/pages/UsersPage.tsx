@@ -404,7 +404,7 @@ export default function UsersPage() {
                   <option value="ADMIN">מנהל</option>
                   <option value="OPERATOR_MANAGER">מנהל תפעול</option>
                   <option value="FIELD_MANAGER">מנהל שטח</option>
-                  <option value="ACCOUNTANT">חשב/ת שכר (מרכז שכר בלבד)</option>
+                  <option value="ACCOUNTANT">חשב/ת שכר (הכספת בלבד)</option>
                 </select>
                 {editingUser?.id === currentUser?.id && (
                   <p className="text-xs text-slate-500 mt-1">לא ניתן לשנות את התפקיד של עצמך</p>

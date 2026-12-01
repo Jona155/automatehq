@@ -6,7 +6,7 @@ import {
   withdrawRelease,
   type HubReleaseStatus,
 } from '../../api/payrollHub';
-import { formatDateTime } from './NotesThread';
+import { formatDateTime } from './format';
 
 interface ReleasePanelProps {
   siteId: string;
@@ -19,7 +19,7 @@ interface ReleasePanelProps {
 }
 
 /**
- * Admin control: release the site-month's reports to payroll (freezing them),
+ * Admin control: release the site-month's reports to the vault (freezing them),
  * release again after changes, or withdraw. Shows whether the data changed
  * since the last release.
  */
@@ -44,7 +44,7 @@ export default function ReleasePanel({ siteId, month, refreshKey, onChanged, com
   useEffect(() => load(), [load, refreshKey]);
 
   const run = async (action: 'release' | 'withdraw') => {
-    if (action === 'withdraw' && !window.confirm('לבטל את השחרור? חשב/ת השכר לא יראו עוד את הדוחות של האתר לחודש זה.')) return;
+    if (action === 'withdraw' && !window.confirm('להוציא את האתר מהכספת? הדוחות וכרטיסי העבודה של האתר לחודש זה לא יופיעו עוד בכספת.')) return;
     setBusy(true);
     setError(null);
     try {
@@ -53,7 +53,7 @@ export default function ReleasePanel({ siteId, month, refreshKey, onChanged, com
       setNote('');
       onChanged?.(next);
     } catch (err) {
-      setError(hubErrorMessage(err, action === 'release' ? 'השחרור נכשל' : 'ביטול השחרור נכשל'));
+      setError(hubErrorMessage(err, action === 'release' ? 'השחרור נכשל' : 'ההוצאה מהכספת נכשלה'));
     } finally {
       setBusy(false);
     }
@@ -61,10 +61,10 @@ export default function ReleasePanel({ siteId, month, refreshKey, onChanged, com
 
   const release = status?.release ?? null;
   const tone = !release
-    ? { icon: 'lock_open', text: 'טרם שוחרר לשכר', className: 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200' }
+    ? { icon: 'lock_open', text: 'עדיין לא בכספת', className: 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200' }
     : status?.is_stale
-      ? { icon: 'sync_problem', text: `שוחרר (גרסה ${release.version}) · הנתונים השתנו מאז`, className: 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200' }
-      : { icon: 'verified', text: `שוחרר לשכר · גרסה ${release.version}`, className: 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-200' };
+      ? { icon: 'sync_problem', text: `בכספת (גרסה ${release.version}) · הנתונים השתנו מאז`, className: 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200' }
+      : { icon: 'verified', text: `בכספת · גרסה ${release.version}`, className: 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-200' };
 
   return (
     <div className="space-y-2" data-testid="release-panel">
@@ -111,7 +111,7 @@ export default function ReleasePanel({ siteId, month, refreshKey, onChanged, com
               className="flex-1 h-9 rounded-lg bg-emerald-600 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-emerald-700 disabled:bg-slate-100 disabled:text-slate-400 dark:disabled:bg-slate-700"
             >
               <span className={`material-symbols-outlined text-[18px] ${busy ? 'animate-spin' : ''}`}>{busy ? 'progress_activity' : 'send_and_archive'}</span>
-              {release ? `שחרור גרסה ${release.version + 1}` : 'שחרור לשכר'}
+              {release ? `עדכון הכספת (גרסה ${release.version + 1})` : 'שחרור לכספת'}
             </button>
           )}
           {release && (
@@ -122,7 +122,7 @@ export default function ReleasePanel({ siteId, month, refreshKey, onChanged, com
               disabled={busy}
               className={`${status.is_stale ? '' : 'flex-1'} h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700`}
             >
-              ביטול שחרור
+              הוצאה מהכספת
             </button>
           )}
         </div>

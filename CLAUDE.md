@@ -59,7 +59,7 @@ worker/     Background extraction worker (Python)
 | `/api/sites/tariff-import` | `api/site_tariff_import.py` | Site tariff bulk import |
 | `/api/sites` | `api/site_hours_import.py` | Site hours bulk import (shares the `sites` prefix) |
 | `/api/sites` | `api/site_reports.py` | Report preview & editing: `/<site_id>/reports/<summary\|salary>` (shares the `sites` prefix) |
-| `/api/payroll-hub` | `api/payroll_hub.py` | Payroll hub: releases to payroll, accountant reads/downloads, notes, folder files, sending reports + contractor replies |
+| `/api/payroll-hub` | `api/payroll_hub.py` | The vault (הכספת): releases, folders, files, downloads (+ parked: notes, sending, replies) |
 
 Prefixes above are read from the `Blueprint(...)` declarations in `backend/app/api/`.
 `work_cards` is the one that uses an underscore — assuming a hyphen there yields a 404.
@@ -135,14 +135,12 @@ Prefixes above are read from the `Blueprint(...)` declarations in `backend/app/a
 - The preview model (`report_model.py`) is read off the generated workbook, so preview and download cannot diverge.
 - Days worked at another site show the generic `עבד באתר אחר` marker. `show_other_site_names=true` (editor preview, single-site summary export, all-sites export) names the site instead; it is off by default and the golden files pin the default.
 
-## Payroll hub (מרכז שכר)
-- The accountant's workspace (`/:businessCode/payroll-hub`), behind `PAYROLL_HUB_ENABLED=true` (off by default). Service: `backend/app/services/payroll_hub_service.py`; tables `payroll_releases`, `payroll_notes`, `payroll_messages`, `payroll_files`.
-- **Release** = an admin freezes a site-month for payroll: both reports' XLSX bytes and preview models are stored on the release (summary built exactly like the download, default other-site marker). Releasing again adds a version; withdrawing hides it. `release-status` compares a fingerprint of the current report values to say whether data changed since. A release never changes attendance data. A missing salary template leaves `salary_error` instead of failing the release.
-- **`ACCOUNTANT` role**: `token_required` refuses every blueprint except `auth` and `payroll_hub` (`ACCOUNTANT_BLUEPRINTS` in `auth_utils.py`). The accountant only sees released site-months (reports, work cards filed under the site minus REJECTED, notes); admins see every site. The frontend `Layout` keeps the accountant on the hub page.
-- **Notes** are per site-month, optionally about one employee; admins write them from the hub or the report editor's "שכר" pane, the accountant can reply. Authors delete their own (admins any).
-- **Sending** reports to the contractor (WhatsApp via the listener, email via Resend with several attachments) only from a release; every attempt is logged in `payroll_messages` (failures too).
-- **Contractor replies** (WhatsApp only): a successful send adds the contractor's DM chat to the listener's listen list (work-card intake only reads chats linked in `whatsapp_group_configs`, so this never creates work cards). Opening a site (or the refresh button) reads that chat back (`sync_replies`, 5s listener timeout, never fails the page) and stores the contractor's messages as `direction='IN'` rows, deduped by the listener `messageId` (`external_id`) and filed under the latest send to that number before the reply (`reply_to_id`), so a contractor with several sites gets each answer under the right site-month. Email replies are not read.
-- **Folder files** (`payroll_files`): Excel/PDF/docs (20MB, extension allow-list) in a month's own folder or a site's folder. The accountant sees site files only once the site-month is released; uploaders delete their own, admins any. Included in the ZIP downloads.
+## The vault (הכספת) — payroll hub backend
+- The company's internal drive for finished payroll material, at `/:businessCode/vault`, behind `PAYROLL_HUB_ENABLED=true` (off by default). The UI is folders only: months › released sites › the site's reports (XLSX), work cards per employee, and uploaded files. Backend names stay "payroll hub": `api/payroll_hub.py` (`/api/payroll-hub`), `services/payroll_hub_service.py`, tables `payroll_releases`, `payroll_notes`, `payroll_messages`, `payroll_files`.
+- **Release** = an admin puts a site-month into the vault from the report editor ("הכספת" button): both reports' XLSX bytes and preview models are frozen on the release (summary built exactly like the download). Releasing again adds a version; withdrawing removes it from the vault. `release-status` compares a fingerprint of the current report values to say whether data changed since. A release never changes attendance data. A missing salary template leaves `salary_error` instead of failing the release.
+- **`ACCOUNTANT` role**: `token_required` refuses every blueprint except `auth` and `payroll_hub` (`ACCOUNTANT_BLUEPRINTS` in `auth_utils.py`). The accountant only sees released site-months; the frontend `Layout` keeps her on the vault page.
+- **Folder files** (`payroll_files`): Excel/PDF/docs (20MB, extension allow-list) in a month's folder or a site's folder; site files are visible to the accountant only once released; uploaders delete their own, admins any. Included in ZIP downloads.
+- **Parked UI, live backend:** a reports viewer (side-by-side compare), notes per site-month, sending reports to the contractor and reading WhatsApp replies were built and then taken out of the UI (2026-12-01) to ship folders first; the endpoints and tests remain (see git history of `frontend/src/pages/PayrollHubPage.tsx`). Reply sync adds the contractor DM to the listener's listen list on send — safe because work-card intake only reads chats in `whatsapp_group_configs`.
 - Demo data: `scripts/seed_payroll_hub_demo.py` (accountant `payroll@example.com` / `password123`).
 
 ## Local DB access (env gotcha)

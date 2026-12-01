@@ -294,10 +294,10 @@ export default function Sidebar() {
       </div>
 
       <nav className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-3">
-        {/* ─── מרכז שכר ─── */}
+        {/* ─── הכספת ─── */}
         {payrollHub.can_view && (
           <div className={`space-y-0.5 ${isAccountant ? '' : 'mb-1'}`}>
-            <NavRow to={`${base}/payroll-hub`} icon="account_balance" label="מרכז שכר" collapsed={collapsed} />
+            <NavRow to={`${base}/vault`} icon="inventory_2" label="הכספת" collapsed={collapsed} />
           </div>
         )}
 

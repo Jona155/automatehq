@@ -1,4 +1,4 @@
-"""Seed demo data for testing the payroll hub (מרכז שכר) in the UI.
+"""Seed demo data for testing the vault (הכספת, the payroll hub) in the UI.
 
 Works on the demo sites ("הדגמה…") of the business admin@example.com logs into
 (code `automatehq`); run the other demo seeds first so those sites have data.
@@ -9,7 +9,8 @@ What you get
 
   September 2026  three sites released (an older month in the folders view).
   October 2026    three sites released, notes, a send with a reply, a month file.
-  November 2026   every state the hub has:
+  November 2026   every release state (notes and messages are seeded too, for
+                  when the reports view returns; the vault shows folders only):
     * מגדל הים      released twice (v1 → v2 after a fix), a full WhatsApp
                     conversation with replies, notes about the site and two
                     employees + the accountant's reply, a file in the site folder.
@@ -60,7 +61,9 @@ ACCOUNTANT_PASSWORD = 'password123'
 CONTRACTOR_NAME = 'קבלן הדגמה – שכר'
 DEMO_PHONE = '972500000000'
 DEMO_EMAIL = 'payroll-demo-contractor@example.com'
-FILE_PREFIX = 'payroll_demo_'
+# Generated card images are SVGs on the demo sites; folder files use these names.
+CARD_IMAGE_TYPE = 'image/svg+xml'
+MONTH_FILE_NAMES = ['סיכום_שכר_נובמבר.xlsx', 'הנחיות_תשלום.pdf', 'ניכויים.csv', 'סיכום_שכר_אוקטובר.xlsx']
 XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 SEP, OCT, NOV = date(2026, 9, 1), date(2026, 10, 1), date(2026, 11, 1)
@@ -202,10 +205,11 @@ def cleanup(business):
         card_ids = [c.id for c in WorkCard.query.filter(WorkCard.site_id.in_(site_ids)).all()]
         if card_ids:
             WorkCardFile.query.filter(
-                WorkCardFile.work_card_id.in_(card_ids), WorkCardFile.file_name.like(f'{FILE_PREFIX}%'),
+                WorkCardFile.work_card_id.in_(card_ids), WorkCardFile.content_type == CARD_IMAGE_TYPE,
             ).delete(synchronize_session=False)
     PayrollFile.query.filter(
-        PayrollFile.business_id == business.id, PayrollFile.file_name.like(f'{FILE_PREFIX}%'),
+        PayrollFile.business_id == business.id, PayrollFile.site_id.is_(None),
+        PayrollFile.file_name.in_(MONTH_FILE_NAMES),
     ).delete(synchronize_session=False)
     contractor = Contractor.query.filter_by(business_id=business.id, name=CONTRACTOR_NAME).first()
     if contractor:
@@ -268,8 +272,8 @@ class Seeder:
             employee = Employee.query.get(card.employee_id) if card.employee_id else None
             svg = _card_svg(card, employee, by_id[card.site_id])
             db.session.add(WorkCardFile(
-                work_card_id=card.id, content_type='image/svg+xml',
-                file_name=f'{FILE_PREFIX}{(employee.full_name if employee else "card").replace(" ", "_")}.svg',
+                work_card_id=card.id, content_type=CARD_IMAGE_TYPE,
+                file_name=f'כרטיס_{(employee.full_name if employee else "עבודה").replace(" ", "_")}.svg',
                 file_size_bytes=len(svg), image_bytes=svg,
             ))
             added += 1
@@ -339,7 +343,7 @@ class Seeder:
             return
         db.session.add(PayrollFile(
             business_id=self.business.id, processing_month=month, site_id=site.id if site else None,
-            file_name=f'{FILE_PREFIX}{file_name}', content_type=content_type, size_bytes=len(data), data=data,
+            file_name=file_name, content_type=content_type, size_bytes=len(data), data=data,
             uploaded_by_user_id=(by or self.admin).id, created_at=_ago(**(ago or {'hours': 2})),
         ))
         db.session.commit()

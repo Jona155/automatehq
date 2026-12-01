@@ -8,7 +8,7 @@ import {
   type HubFile,
 } from '../../api/payrollHub';
 import { downloadBlobFile } from '../../utils/fileDownload';
-import { formatDateTime } from './NotesThread';
+import { formatDateTime } from './format';
 
 const ACCEPT = '.xlsx,.xls,.xlsm,.csv,.pdf,.doc,.docx,.txt,.png,.jpg,.jpeg,.zip';
 

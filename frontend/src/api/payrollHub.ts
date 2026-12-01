@@ -1,5 +1,5 @@
 import client from './client';
-import type { ReportModel, ReportType } from './siteReports';
+import type { ReportType } from './siteReports';
 
 /** 'YYYY-MM' or 'YYYY-MM-DD' -> 'YYYY-MM-01'. */
 export const toMonthParam = (month: string) => (/^\d{4}-\d{2}$/.test(month) ? `${month}-01` : month);
@@ -144,13 +144,6 @@ export interface HubFile {
   created_at: string;
 }
 
-export interface HubReleasedReport {
-  release: HubRelease;
-  report_type: ReportType;
-  filename: string;
-  model: ReportModel;
-}
-
 export interface HubReleaseStatus {
   release: HubRelease | null;
   is_stale: boolean;
@@ -181,16 +174,6 @@ export async function getHubOverview(month: string): Promise<HubOverview> {
 export async function getHubSite(siteId: string, month: string): Promise<HubSiteDetail> {
   const response = await client.get<Envelope<HubSiteDetail>>(`/payroll-hub/sites/${siteId}`, {
     params: { processing_month: toMonthParam(month) },
-  });
-  return response.data.data;
-}
-
-export async function getHubReport(
-  siteId: string, month: string, reportType: ReportType, version?: number,
-): Promise<HubReleasedReport> {
-  const response = await client.get<Envelope<HubReleasedReport>>(`/payroll-hub/sites/${siteId}/reports/${reportType}`, {
-    params: { processing_month: toMonthParam(month), ...(version ? { version } : {}) },
-    timeout: 60000,
   });
   return response.data.data;
 }
@@ -247,57 +230,10 @@ export async function withdrawRelease(siteId: string, month: string): Promise<Hu
   return response.data.data;
 }
 
-export async function getHubNotes(siteId: string, month: string): Promise<HubNote[]> {
-  const response = await client.get<Envelope<HubNote[]>>(`/payroll-hub/sites/${siteId}/notes`, {
-    params: { processing_month: toMonthParam(month) },
-  });
-  return response.data.data;
-}
-
-export async function addHubNote(
-  siteId: string, month: string, body: string, employeeId?: string | null,
-): Promise<HubNote[]> {
-  const response = await client.post<Envelope<HubNote[]>>(`/payroll-hub/sites/${siteId}/notes`, {
-    processing_month: toMonthParam(month),
-    body,
-    employee_id: employeeId || null,
-  });
-  return response.data.data;
-}
-
-export async function deleteHubNote(noteId: string): Promise<void> {
-  await client.delete(`/payroll-hub/notes/${noteId}`);
-}
-
-export interface SendReportsRequest {
-  channel: 'WHATSAPP' | 'EMAIL';
-  report_types: ReportType[];
-  body?: string;
-}
-
-export async function sendHubReports(siteId: string, month: string, request: SendReportsRequest): Promise<HubMessage[]> {
-  const response = await client.post<Envelope<HubMessage[]>>(`/payroll-hub/sites/${siteId}/send`, {
-    processing_month: toMonthParam(month),
-    ...request,
-  }, { timeout: 90000 });
-  return response.data.data;
-}
-
 /** Best-effort message out of an API error. */
 export function hubErrorMessage(error: unknown, fallback: string): string {
   const maybe = error as { response?: { data?: { message?: string } } };
   return maybe?.response?.data?.message || fallback;
-}
-
-export async function syncHubMessages(
-  siteId: string, month: string,
-): Promise<{ messages: HubMessage[]; added: number; listener_configured: boolean }> {
-  const response = await client.post<Envelope<{ messages: HubMessage[]; added: number; listener_configured: boolean }>>(
-    `/payroll-hub/sites/${siteId}/messages/sync`,
-    { processing_month: toMonthParam(month) },
-    { timeout: 30000 },
-  );
-  return response.data.data;
 }
 
 export async function getHubFiles(month: string, siteId?: string | null): Promise<HubFile[]> {

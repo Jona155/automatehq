@@ -32,7 +32,6 @@ interface HubDriveProps {
   sitesLoading: boolean;
   path: DrivePath;
   onNavigate: (path: DrivePath, month?: string) => void;
-  onOpenReport: (siteId: string, type: ReportType) => void;
   onNotice: (message: string, type: 'success' | 'error' | 'info') => void;
 }
 
@@ -178,8 +177,8 @@ export function CardLightbox({ cards, index, title, onIndex, onClose }: {
   );
 }
 
-/** Drive-style folders: months › sites › reports & work cards › employees › images. */
-export default function HubDrive({ month, sites, sitesLoading, path, onNavigate, onOpenReport, onNotice }: HubDriveProps) {
+/** The vault (הכספת): months › sites › reports, work cards & files › employees › images. */
+export default function HubDrive({ month, sites, sitesLoading, path, onNavigate, onNotice }: HubDriveProps) {
   const [months, setMonths] = useState<HubMonth[] | null>(null);
   const [detail, setDetail] = useState<HubSiteDetail | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -239,7 +238,7 @@ export default function HubDrive({ month, sites, sitesLoading, path, onNavigate,
   };
 
   // --- breadcrumb ---
-  const crumbs: { label: string; path: DrivePath | null }[] = [{ label: 'כל החודשים', path: { root: true } }];
+  const crumbs: { label: string; path: DrivePath | null }[] = [{ label: 'הכספת', path: { root: true } }];
   if (!path.root) {
     crumbs.push({ label: monthTitle(month), path: {} });
     if (path.siteId) crumbs.push({ label: site?.name ?? detail?.site.name ?? '…', path: { siteId: path.siteId } });
@@ -267,7 +266,7 @@ export default function HubDrive({ month, sites, sitesLoading, path, onNavigate,
     body = months === null
       ? <p className="text-slate-400 text-sm">טוען…</p>
       : months.length === 0
-        ? <EmptyState icon="folder_off" text="עדיין לא שוחררו דוחות לשכר" />
+        ? <EmptyState icon="folder_off" text="הכספת ריקה. דוחות נכנסים אליה כששוחררים מעורך הדוחות." />
         : (
           <Grid>
             {months.map((m) => (
@@ -293,7 +292,7 @@ export default function HubDrive({ month, sites, sitesLoading, path, onNavigate,
         {sitesLoading
           ? <p className="text-slate-400 text-sm">טוען…</p>
           : released.length === 0
-            ? <EmptyState icon="folder_off" text="לא שוחררו דוחות לחודש זה" />
+            ? <EmptyState icon="folder_off" text="עוד לא שוחררו לכספת אתרים בחודש זה" />
             : (
               <Grid>
                 {released.map((s) => (
@@ -331,12 +330,16 @@ export default function HubDrive({ month, sites, sitesLoading, path, onNavigate,
             <span className="material-symbols-outlined text-emerald-600" style={{ fontSize: 48, fontVariationSettings: "'FILL' 1" }}>table_view</span>
             <div className="mt-1 font-semibold text-sm truncate">{type === 'summary' ? 'סיכום חודשי' : 'דוח שכר'}.xlsx</div>
             <div className="text-xs text-slate-500">גרסה {detail.release?.version}</div>
-            <div className="mt-2 flex gap-1">
-              <button type="button" onClick={() => onOpenReport(detail.site.id, type)} className="flex-1 h-7 rounded-md bg-primary/10 text-primary text-xs font-semibold">פתיחה</button>
-              <button type="button" onClick={() => { void downloadReport(type); }} disabled={downloading !== null} className="h-7 w-8 grid place-items-center rounded-md border border-slate-200 dark:border-slate-700" title="הורדה">
-                <span className="material-symbols-outlined text-[16px]">download</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              data-testid="drive-report-download"
+              onClick={() => { void downloadReport(type); }}
+              disabled={downloading !== null}
+              className="mt-2 w-full h-7 rounded-md bg-primary/10 text-primary text-xs font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-50"
+            >
+              <span className={`material-symbols-outlined text-[16px] ${downloading === type ? 'animate-spin' : ''}`}>{downloading === type ? 'progress_activity' : 'download'}</span>
+              הורדה
+            </button>
           </div>
         ))}
       </Grid>
@@ -386,7 +389,7 @@ export default function HubDrive({ month, sites, sitesLoading, path, onNavigate,
     <div className="h-full min-h-0 flex flex-col" data-testid="hub-drive">
       <div className="shrink-0 flex flex-wrap items-center gap-2 mb-4">
         <nav className="flex items-center gap-1 text-sm min-w-0 flex-wrap" aria-label="נתיב">
-          <span className="material-symbols-outlined text-[18px] text-slate-400">cloud</span>
+          <span className="material-symbols-outlined text-[18px] text-violet-500">inventory_2</span>
           {crumbs.map((crumb, index) => (
             <span key={index} className="inline-flex items-center gap-1">
               {index > 0 && <span className="material-symbols-outlined text-[16px] text-slate-300">chevron_left</span>}
