@@ -4,7 +4,7 @@ with the feature off, stay untouched."""
 import os
 import unittest
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
 from io import BytesIO
 from unittest.mock import patch
 
@@ -741,6 +741,89 @@ class SiteReportEditorTests(unittest.TestCase):
         sheet = self._summary_sheet()
         self.assertEqual(sheet['C18'].value, 9)                 # day 16, here
         self.assertEqual(sheet['C4'].value, 'עבד באתר אחר')     # day 2, still at the old site
+
+    # --- approving from the report ---
+
+    def _approve(self, employee_id, revision):
+        return self.client.post(f'{self._url()}/approve-employee', headers=self.headers, json={
+            'processing_month': MONTH, 'base_revision': revision, 'employee_id': employee_id,
+        })
+
+    def _values(self, payload):
+        return {(c['row'], c['col']): (c['value'], c.get('note')) for c in payload['model']['cells']}
+
+    def _add_card(self, employee, status, created_at, days, source='ADMIN_SINGLE'):
+        card = WorkCard(business_id=self.business_id, site_id=self.site_id, employee_id=employee.id,
+                        processing_month=date(2026, 2, 1), source=source, review_status=status,
+                        created_at=created_at)
+        db.session.add(card)
+        db.session.flush()
+        for day, hours in days.items():
+            db.session.add(WorkCardDayEntry(work_card_id=card.id, day_of_month=day, total_hours=hours,
+                                            source='EXTRACTED', is_valid=True))
+        db.session.commit()
+        return card
+
+    def test_approving_from_the_report_does_not_fold_in_days_of_other_cards(self):
+        # Bob: an older pending card read 9 hours on days 9-10; the newer one is
+        # the report's, edited in the report. Approving used to fill days 9-10.
+        older = self._add_card(self.bob, 'NEEDS_REVIEW', datetime(2026, 3, 1, tzinfo=timezone.utc), {9: 9, 10: 9})
+        newer = self._add_card(self.bob, 'NEEDS_REVIEW', datetime(2026, 3, 2, tzinfo=timezone.utc), {11: 9})
+        self.assertEqual(self._put(cells=[{'employee_id': self.bob_id, 'day': 11, 'value': 6}]).status_code, 200)
+        before = self._get()
+
+        response = self._approve(self.bob_id, before['revision'])
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        after = response.get_json()['data']
+        self.assertEqual(self._values(after), self._values(before))
+        self.assertEqual(after['revision'], before['revision'] + 1)
+
+        db.session.expire_all()
+        self.assertEqual(db.session.get(WorkCard, newer.id).review_status, 'APPROVED')
+        self.assertEqual(db.session.get(WorkCard, older.id).review_status, 'APPROVED')  # superseded
+        days = {e.day_of_month: float(e.total_hours) for e in db.session.get(WorkCard, newer.id).day_entries}
+        self.assertEqual(days, {11: 6.0})
+        # The older card keeps what it read; it is just not the report's card.
+        self.assertEqual(len(db.session.get(WorkCard, older.id).day_entries), 2)
+        event = AuditEvent.query.filter_by(event_type='REPORT_EMPLOYEE_APPROVED', employee_id=self.bob.id).one()
+        self.assertEqual(event.event_metadata['superseded_card_ids'], [str(older.id)])
+
+    def test_approving_a_newer_upload_keeps_the_approved_month_the_report_shows(self):
+        # Alice's report reads her approved card (days 2-4, plus a day edited in
+        # the report). A newer upload read 9 hours on days the report shows empty.
+        self.assertEqual(self._put(cells=[{'employee_id': self.alice_id, 'day': 2, 'value': 5}]).status_code, 200)
+        newer = self._add_card(self.alice, 'NEEDS_REVIEW', datetime(2030, 1, 1, tzinfo=timezone.utc),
+                               {2: 9, 7: 9, 8: 9})
+        before = self._get()
+
+        response = self._approve(self.alice_id, before['revision'])
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        after = response.get_json()['data']
+        self.assertEqual(self._values(after), self._values(before))
+
+        db.session.expire_all()
+        card = db.session.get(WorkCard, newer.id)
+        self.assertEqual(card.review_status, 'APPROVED')
+        days = {e.day_of_month: (float(e.total_hours) if e.total_hours is not None else None, e.day_status, e.comment)
+                for e in card.day_entries}
+        self.assertEqual(days, {2: (5.0, None, None), 3: (9.0, None, 'review comment'), 4: (None, 'SICK', None)})
+        self.assertEqual(card.approved_through_day, 4)
+        # The day typed in the report stays protected from later extraction.
+        self.assertEqual(next(e for e in card.day_entries if e.day_of_month == 2).source, 'MANUAL')
+
+    def test_approving_manual_cards_covers_the_whole_month(self):
+        self.assertEqual(self._put(cells=[{'employee_id': self.bob_id, 'day': 5, 'value': 7}]).status_code, 200)
+        response = self._approve(self.bob_id, 1)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        [card] = WorkCard.query.filter_by(employee_id=self.bob.id).all()
+        self.assertEqual((card.review_status, card.approved_through_day), ('APPROVED', 28))
+
+    def test_approve_is_refused_for_a_stale_report_or_nothing_to_approve(self):
+        self._add_card(self.bob, 'NEEDS_REVIEW', datetime(2026, 3, 1, tzinfo=timezone.utc), {9: 9})
+        self.assertEqual(self._approve(self.bob_id, 5).status_code, 409)
+        self.assertEqual(self._approve(self.alice_id, 0).status_code, 422)  # already approved
+        self.assertEqual(self._approve(str(uuid.uuid4()), 0).status_code, 422)  # not in this report
+        self.assertEqual(WorkCard.query.filter_by(employee_id=self.bob.id, review_status='APPROVED').count(), 0)
 
     def test_salary_report_ignores_the_names_option(self):
         self._lend_alice_to_another_site()

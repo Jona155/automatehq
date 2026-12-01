@@ -190,3 +190,22 @@ export const moveSiteReportDays = async (
   });
   return response.data.data;
 };
+
+/**
+ * Approves an employee's month exactly as the report shows it: days other
+ * cards hold that the report does not show are not folded in. Other cards
+ * still waiting for review are approved as superseded. Returns the report as
+ * it is afterwards.
+ */
+export const approveSiteReportEmployee = async (
+  siteId: string,
+  reportType: ReportType,
+  month: string,
+  body: { base_revision: number; employee_id: string; show_other_site_names?: boolean },
+) => {
+  const response = await client.post<{ data: SiteReportPayload }>(`/sites/${siteId}/reports/${reportType}/approve-employee`, {
+    processing_month: toProcessingMonth(month),
+    ...body,
+  });
+  return response.data.data;
+};
