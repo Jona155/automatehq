@@ -143,7 +143,7 @@ export function useEmployeeMonthCards(
     }
     setState(known ? { key, status: 'ready', cards: known.cards } : { key, status: 'loading', cards: NO_CARDS });
     let cancelled = false;
-    getWorkCards({ employee_id: employeeId, processing_month: month, include_site: true })
+    getWorkCards({ employee_id: employeeId, processing_month: month, include_site: true, include_employee: true })
       .then((cards) => {
         const sorted = sortCardsLikeReport(cards.filter((card) => card.employee_id === employeeId));
         store.set(employeeId, { version, cards: sorted });

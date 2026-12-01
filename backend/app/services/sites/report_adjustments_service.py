@@ -593,6 +593,145 @@ def move_report_days(*, business_id, site, month, base_revision, days, target_si
         raise
 
 
+# --- approving an employee's month from the report ----------------------------
+
+_PENDING_STATUSES = ('NEEDS_REVIEW', 'NEEDS_ASSIGNMENT')
+
+
+def _shown_days(card):
+    """What the report shows from ``card``: {day: (site, hours, status, comment)}."""
+    shown = {}
+    if card is None:
+        return shown
+    for entry in WorkCardDayEntry.query.filter_by(work_card_id=card.id).all():
+        hours = float(entry.total_hours) if entry.total_hours is not None else None
+        if not entry.day_status and hours is None and not entry.comment:
+            continue
+        shown[entry.day_of_month] = (
+            entry.attributed_site_id or card.site_id, hours, entry.day_status or None, entry.comment or None,
+        )
+    return shown
+
+
+def _card_created(card):
+    return card.created_at.timestamp() if card.created_at else 0
+
+
+def approve_employee_month(*, business_id, site, month, base_revision, employee_id, user_id):
+    """Approve an employee's month from the report, exactly as the report shows it.
+
+    The report shows one card per employee (approved first, then the newest;
+    see ``_report_rank``). Approving it must not change a single value: days
+    other cards hold that the report never showed are not folded in, unlike
+    the review screen's approval, whose table shows those days merged.
+
+    Every other card still waiting for review is approved as superseded. When
+    one of those is newer than the shown card, it would rank first afterwards,
+    so it is made to hold exactly the shown card's days first. The values the
+    report shows are compared before and after; any difference refuses the
+    approval.
+
+    A month of manual cards only (made in the report) is approved as the whole
+    month, so the missing-cards view counts it as complete.
+
+    Returns ``{'revision', 'approved_card_id', 'superseded'}``.
+    """
+    try:
+        revision = _lock_revision(business_id, site.id, month)
+        if revision.revision != base_revision:
+            raise ReportConflict(revision.revision)
+
+        # Legacy overlays are part of what the report shows; make them data first.
+        apply_pending_adjustments(business_id, site, month)
+
+        employee_key = str(employee_id)
+        employees = {str(emp.id): emp for emp in _load_source(business_id, site, month)['employees']}
+        if employee_key not in employees:
+            raise ReportValidationError([{'employee_id': employee_key, 'message': 'העובד אינו מופיע בדוח זה'}])
+        employee = employees[employee_key]
+
+        cards = WorkCard.query.filter(
+            WorkCard.business_id == business_id,
+            WorkCard.processing_month == month,
+            WorkCard.employee_id == employee.id,
+        ).with_for_update().all()
+        if not cards:
+            raise ReportValidationError([{'employee_id': employee_key, 'message': 'אין לעובד כרטיס עבודה לאישור'}])
+        shown_card = sorted(cards, key=_report_rank)[0]
+        pending = [c for c in cards if c.review_status in _PENDING_STATUSES and c.id != shown_card.id]
+        if shown_card.review_status == 'APPROVED' and not pending:
+            raise ReportValidationError([{'employee_id': employee_key, 'message': 'כרטיסי העובד כבר מאושרים'}])
+
+        before = _shown_days(shown_card)
+        before_total = shown_card.monthly_total_hours
+
+        # The card the report reads once everything below is approved.
+        approved_after = [c for c in cards if c.review_status == 'APPROVED' or c in pending or c is shown_card]
+        target = max(approved_after, key=lambda c: (_card_created(c), c is shown_card))
+        if target is not shown_card:
+            for entry in WorkCardDayEntry.query.filter_by(work_card_id=target.id).all():
+                db.session.delete(entry)
+            db.session.flush()
+            for entry in WorkCardDayEntry.query.filter_by(work_card_id=shown_card.id).all():
+                effective_site = entry.attributed_site_id or shown_card.site_id
+                db.session.add(WorkCardDayEntry(
+                    work_card_id=target.id, day_of_month=entry.day_of_month,
+                    from_time=entry.from_time, to_time=entry.to_time,
+                    total_hours=entry.total_hours, day_status=entry.day_status, comment=entry.comment,
+                    attributed_site_id=None if effective_site == target.site_id else effective_site,
+                    # A human value stays protected from later extraction; the
+                    # rest is now part of an approved month.
+                    source=entry.source if entry.source != 'EXTRACTED' else 'CARRIED_FORWARD',
+                    is_valid=True, updated_by_user_id=user_id,
+                ))
+            target.monthly_total_hours = shown_card.monthly_total_hours
+            db.session.flush()
+
+        now = utc_now()
+        days_with_data = [
+            entry.day_of_month
+            for entry in WorkCardDayEntry.query.filter_by(work_card_id=target.id).all()
+            if day_entry_has_data(entry)
+        ]
+        prior_boundary = max((c.approved_through_day or 0 for c in cards if c.review_status == 'APPROVED'), default=0)
+        target.approved_through_day = max([prior_boundary, *days_with_data]) or None
+        if all(c.source == MANUAL_CARD_SOURCE for c in cards):
+            target.approved_through_day = calendar.monthrange(month.year, month.month)[1]
+
+        superseded = []
+        for card in [shown_card, target, *pending]:
+            if card.review_status == 'APPROVED':
+                continue
+            card.review_status = 'APPROVED'
+            card.approved_by_user_id = user_id
+            card.approved_at = now
+            if card is not target and card is not shown_card:
+                superseded.append(card)
+        db.session.flush()
+
+        # Fail closed: the approval may change statuses, never what the report shows.
+        after_card = sorted(cards, key=_report_rank)[0]
+        if after_card is not target or _shown_days(after_card) != before or after_card.monthly_total_hours != before_total:
+            raise RuntimeError('Approving would change the report; nothing was approved')
+
+        _audit(business_id, site.id, employee.id, user_id, 'REPORT_EMPLOYEE_APPROVED', {
+            'processing_month': month.strftime('%Y-%m'),
+            'shown_card_id': str(shown_card.id),
+            'approved_card_id': str(target.id),
+            'copied_from_shown_card': target is not shown_card,
+            'superseded_card_ids': [str(c.id) for c in superseded],
+        }, work_card_id=target.id)
+
+        revision.revision += 1
+        revision.updated_by_user_id = user_id
+        result = {'revision': revision.revision, 'approved_card_id': str(target.id), 'superseded': len(superseded)}
+        db.session.commit()
+        return result
+    except Exception:
+        db.session.rollback()
+        raise
+
+
 # --- legacy adjustments -> day entries ---------------------------------------
 
 def _write_comment(writer, employee_id, day, text, user_id):

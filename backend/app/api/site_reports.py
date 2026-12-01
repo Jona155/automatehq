@@ -209,3 +209,66 @@ def move_site_report_days(site_id, report_type):
     payload['moved_days'] = moved['moved']
     payload['skipped_days'] = moved['skipped']
     return api_response(data=payload, message="הימים הועברו")
+
+
+@site_reports_bp.route('/<uuid:site_id>/reports/<report_type>/approve-employee', methods=['POST'])
+@token_required
+@role_required('ADMIN')
+def approve_report_employee(site_id, report_type):
+    """Approve an employee's month exactly as the report shows it.
+
+    Body: {processing_month, base_revision, employee_id}
+    """
+    if not svc.is_enabled():
+        return _disabled_response()
+    data = request.get_json(silent=True) or {}
+    site, month, error = _resolve(site_id, report_type, data.get('processing_month'))
+    if error:
+        return error
+    base_revision = data.get('base_revision')
+    if isinstance(base_revision, bool) or not isinstance(base_revision, int):
+        return api_response(status_code=400, message="base_revision is required", error="Bad Request")
+    try:
+        employee_id = UUID(str(data.get('employee_id')))
+    except (ValueError, TypeError):
+        return api_response(status_code=400, message="employee_id is required", error="Bad Request")
+
+    try:
+        approved = svc.approve_employee_month(
+            business_id=g.business_id,
+            site=site,
+            month=month,
+            base_revision=base_revision,
+            employee_id=employee_id,
+            user_id=g.current_user.id,
+        )
+    except svc.ReportConflict as e:
+        return api_response(
+            status_code=409,
+            message="הדוח עודכן מאז שנפתח. יש לרענן את הדוח ולאשר שוב.",
+            error="Conflict",
+            data={'current_revision': e.current_revision},
+        )
+    except svc.ReportValidationError as e:
+        message = e.errors[0].get('message') if e.errors else None
+        return api_response(
+            status_code=422,
+            message=message or "לא ניתן לאשר את העובד",
+            error="Validation Error",
+            data={'errors': e.errors},
+        )
+    except Exception as e:
+        logger.exception("Failed to approve employee %s from report of site %s", employee_id, site_id)
+        return api_response(status_code=500, message="שגיאה באישור הכרטיס. דבר לא אושר.", error=str(e))
+
+    try:
+        payload = svc.build_report_payload(
+            site, month, report_type, g.business_id,
+            show_other_site_names=data.get('show_other_site_names') is True,
+        )
+    except Exception as e:
+        logger.exception("Approved, but failed to rebuild report preview for site %s", site_id)
+        return api_response(status_code=500, message="הכרטיס אושר אך טעינת הדוח נכשלה", error=str(e))
+    payload['approved_card_id'] = approved['approved_card_id']
+    payload['superseded_cards'] = approved['superseded']
+    return api_response(data=payload, message="כרטיסי העובד אושרו")

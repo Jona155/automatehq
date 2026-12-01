@@ -110,10 +110,16 @@ export default function ReportCardsViewerPage() {
   // --- employee choice ---
 
   const employees = cards.employees;
+  // The chosen employee may have no card filed under this site (their cards
+  // are at another one): their name then comes from the editor or their cards.
   const current: CardEmployee | null = useMemo(() => {
     if (!employeeId) return null;
-    return employees.find((e) => e.id === employeeId) ?? (announced?.id === employeeId ? announced : null);
-  }, [employeeId, employees, announced]);
+    const fromPicker = employees.find((e) => e.id === employeeId);
+    if (fromPicker) return fromPicker;
+    if (announced?.id === employeeId) return announced;
+    const owner = employeeCards.cards.find((c) => c.employee_id === employeeId)?.employee;
+    return owner ? { id: employeeId, full_name: owner.full_name, passport_id: owner.passport_id ?? null } : null;
+  }, [employeeId, employees, announced, employeeCards.cards]);
 
   // Nothing chosen yet (opened directly, or the editor has no selection): start at the first employee.
   useEffect(() => {
@@ -234,7 +240,7 @@ export default function ReportCardsViewerPage() {
 
       <main className="flex-1 min-h-0 p-3">
         <div className="h-full flex flex-col rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden">
-          {current || cards.status !== 'ready' ? (
+          {employeeId || cards.status !== 'ready' ? (
             <>
               {current && (
                 <div className="shrink-0 px-3 pt-2 font-bold text-slate-900 dark:text-white">

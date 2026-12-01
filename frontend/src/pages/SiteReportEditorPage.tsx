@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
+  approveSiteReportEmployee,
   getSiteReport,
   moveSiteReportDays,
   saveSiteReport,
@@ -14,7 +15,6 @@ import {
 } from '../api/siteReports';
 import { downloadMonthlySummary, downloadSalaryTemplate, getSites } from '../api/sites';
 import { setExemptions } from '../api/missingCards';
-import { approveWorkCard } from '../api/workCards';
 import type { EmployeeCardActions } from '../components/reports/EmployeeCardsView';
 import ReportGrid, { type GridCellView, type GridEdit, type GridSelection } from '../components/reports/ReportGrid';
 import ReportCardsPane, { CARDS_PANE_MIN_WIDTH } from '../components/reports/ReportCardsPane';
@@ -771,22 +771,27 @@ export default function SiteReportEditorPage() {
   const cardsVersion = `${payload?.revision ?? 0}:${cardsReload}`;
 
   const cardActionsFor = useCallback((employeeId: string): EmployeeCardActions => ({
-    // Approving merges the employee's cards into one month, which can change the
-    // report — so it needs a saved report, and reloads it afterwards.
-    approveBlockedReason: isDirty ? 'יש לשמור את השינויים בדוח לפני האישור' : null,
-    onApprove: async (card, fullMonth) => {
-      if (!user?.id) return;
+    // Approving keeps the employee's month exactly as the report shows it (the
+    // server refuses otherwise), so it needs a saved, current report.
+    approveBlockedReason: isDirty ? 'יש לשמור את השינויים בדוח לפני האישור' : isStale ? 'יש לטעון את הגרסה העדכנית של הדוח לפני האישור' : null,
+    onApprove: async (_card, fullMonth) => {
+      if (!payload) return;
       try {
-        await approveWorkCard(card.id, user.id, { supersede_siblings: true, approve_full_month: fullMonth });
+        const next = await approveSiteReportEmployee(siteId, reportType, month, {
+          base_revision: payload.revision,
+          employee_id: employeeId,
+          show_other_site_names: showOtherSiteNamesRef.current,
+        });
+        setPayload(next);
         showToast(
           fullMonth
             ? 'הכרטיס הידני אושר כהגשה של כל החודש — העובד לא יופיע בדוח הכרטיסים החסרים'
-            : 'כרטיסי העבודה של העובד אושרו',
+            : 'כרטיסי העבודה של העובד אושרו כפי שהם מופיעים בדוח',
           'success',
         );
         setCardsReload((n) => n + 1);
-        setReloadTick((t) => t + 1);
       } catch (err: any) {
+        if (err?.response?.status === 409) setIsStale(true);
         showToast(err?.response?.data?.message || 'שגיאה באישור הכרטיס', 'error');
       }
     },
@@ -804,7 +809,7 @@ export default function SiteReportEditorPage() {
         showToast(err?.response?.data?.message || 'שגיאה בעדכון', 'error');
       }
     },
-  }), [isDirty, user?.id, month, showToast]);
+  }), [isDirty, isStale, payload, siteId, reportType, month, showToast]);
 
   const cardsFocusRef = useRef<CardsSyncMessage>({ type: 'focus', siteId, month, employee: null });
   cardsFocusRef.current = { type: 'focus', siteId, month, employee: cardsEmployee };
