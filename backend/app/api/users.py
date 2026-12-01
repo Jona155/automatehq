@@ -10,7 +10,7 @@ users_bp = Blueprint('users', __name__, url_prefix='/api/users')
 repo = UserRepository()
 site_repo = SiteRepository()
 
-VALID_ROLES = {'ADMIN', 'OPERATOR_MANAGER', 'APPLICATION_MANAGER', 'FIELD_MANAGER'}
+VALID_ROLES = {'ADMIN', 'OPERATOR_MANAGER', 'APPLICATION_MANAGER', 'FIELD_MANAGER', 'ACCOUNTANT'}
 
 
 def _parse_site_ids(raw_site_ids):

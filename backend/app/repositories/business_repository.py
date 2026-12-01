@@ -87,6 +87,7 @@ class BusinessRepository(BaseRepository[Business]):
             AbsenceMonthSettings, AbsenceEmployeeExclusion, AbsenceEmployeeDaySettings,
         )
         from ..models.report_adjustments import ReportAdjustment, ReportNote, ReportRevision
+        from ..models.payroll_hub import PayrollRelease, PayrollNote, PayrollMessage, PayrollFile
 
         business = self.get_by_id(business_id)
         if not business:
@@ -119,6 +120,12 @@ class BusinessRepository(BaseRepository[Business]):
         wipe(ReportAdjustment, ReportAdjustment.business_id == business_id)
         wipe(ReportNote, ReportNote.business_id == business_id)
         wipe(ReportRevision, ReportRevision.business_id == business_id)
+        wipe(PayrollFile, PayrollFile.business_id == business_id)
+        # Replies point at the messages they answer; drop them first.
+        wipe(PayrollMessage, PayrollMessage.business_id == business_id, PayrollMessage.reply_to_id.isnot(None))
+        wipe(PayrollMessage, PayrollMessage.business_id == business_id)
+        wipe(PayrollNote, PayrollNote.business_id == business_id)
+        wipe(PayrollRelease, PayrollRelease.business_id == business_id)
         wipe(WorkCard, WorkCard.business_id == business_id)
         wipe(WhatsAppGroupConfig, WhatsAppGroupConfig.business_id == business_id)
         wipe(WhatsAppNotificationSettings, WhatsAppNotificationSettings.business_id == business_id)

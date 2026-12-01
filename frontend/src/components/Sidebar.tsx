@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { useSidebar } from '../context/SidebarContext';
 import { usePermissions } from '../hooks/usePermissions';
 import { useReportEditorEnabled } from '../hooks/useReportEditorEnabled';
+import { usePayrollHub } from '../hooks/usePayrollHub';
 import { useEffect, useState, type ReactNode } from 'react';
 
 const SIDEBAR_WIDTH_EXPANDED = 'w-64';
@@ -18,6 +19,7 @@ const ROLE_LABEL: Record<string, string> = {
   EMPLOYEE: 'עובד',
   RESPONSIBLE_EMPLOYEE: 'עובד אחראי',
   FIELD_MANAGER: 'מנהל שטח',
+  ACCOUNTANT: 'חשב/ת שכר',
 };
 
 interface NavRowProps {
@@ -167,7 +169,8 @@ function SectionHeader({ title, open, onToggle }: SectionHeaderProps) {
 export default function Sidebar() {
   const { logout, business, selectedBusiness, user } = useAuth();
   const { collapsed, toggle } = useSidebar();
-  const { isAdmin, isApplicationManager, isOperatorManager, isFieldManager } = usePermissions();
+  const { isAdmin, isApplicationManager, isOperatorManager, isFieldManager, isAccountant } = usePermissions();
+  const payrollHub = usePayrollHub();
   const location = useLocation();
 
   const base = `/${business?.code || selectedBusiness?.code || 'default'}`;
@@ -178,7 +181,7 @@ export default function Sidebar() {
     admin: true,
   });
 
-  const reportEditorEnabled = useReportEditorEnabled();
+  const reportEditorEnabled = useReportEditorEnabled(isAccountant);
   // The editor lives under /sites/:id/reports, so it needs its own active check.
   const onReportsRoute = /\/reports\/?$/.test(location.pathname);
 
@@ -291,6 +294,14 @@ export default function Sidebar() {
       </div>
 
       <nav className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-3">
+        {/* ─── מרכז שכר ─── */}
+        {payrollHub.can_view && (
+          <div className={`space-y-0.5 ${isAccountant ? '' : 'mb-1'}`}>
+            <NavRow to={`${base}/payroll-hub`} icon="account_balance" label="מרכז שכר" collapsed={collapsed} />
+          </div>
+        )}
+
+        {!isAccountant && (<>
         {/* ─── תפעול ─── */}
         {!collapsed && (
           <SectionHeader title="תפעול" open={sectionsOpen.ops} onToggle={() => toggleSection('ops')} />
@@ -333,6 +344,7 @@ export default function Sidebar() {
             )}
           </>
         )}
+        </>)}
       </nav>
 
       {/* Footer — user row */}

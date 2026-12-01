@@ -59,6 +59,7 @@ worker/     Background extraction worker (Python)
 | `/api/sites/tariff-import` | `api/site_tariff_import.py` | Site tariff bulk import |
 | `/api/sites` | `api/site_hours_import.py` | Site hours bulk import (shares the `sites` prefix) |
 | `/api/sites` | `api/site_reports.py` | Report preview & editing: `/<site_id>/reports/<summary\|salary>` (shares the `sites` prefix) |
+| `/api/payroll-hub` | `api/payroll_hub.py` | Payroll hub: releases to payroll, accountant reads/downloads, notes, folder files, sending reports + contractor replies |
 
 Prefixes above are read from the `Blueprint(...)` declarations in `backend/app/api/`.
 `work_cards` is the one that uses an underscore — assuming a hyphen there yields a 404.
@@ -133,6 +134,16 @@ Prefixes above are read from the `Blueprint(...)` declarations in `backend/app/a
 - **Legacy adjustments and notes** (`report_adjustments`, `report_notes`): edits saved by the first editor, which overlaid the data instead of changing it. A row with `migrated_at IS NULL` still overlays the report path; `flask --app run report-edits migrate` (dry run by default, `--apply` to write) or the first save of its site-month writes it into day entries and stamps it (a legacy note replaces the card's day comment). Each site-month is verified to show identical report values before and after. No new rows are created.
 - The preview model (`report_model.py`) is read off the generated workbook, so preview and download cannot diverge.
 - Days worked at another site show the generic `עבד באתר אחר` marker. `show_other_site_names=true` (editor preview, single-site summary export, all-sites export) names the site instead; it is off by default and the golden files pin the default.
+
+## Payroll hub (מרכז שכר)
+- The accountant's workspace (`/:businessCode/payroll-hub`), behind `PAYROLL_HUB_ENABLED=true` (off by default). Service: `backend/app/services/payroll_hub_service.py`; tables `payroll_releases`, `payroll_notes`, `payroll_messages`, `payroll_files`.
+- **Release** = an admin freezes a site-month for payroll: both reports' XLSX bytes and preview models are stored on the release (summary built exactly like the download, default other-site marker). Releasing again adds a version; withdrawing hides it. `release-status` compares a fingerprint of the current report values to say whether data changed since. A release never changes attendance data. A missing salary template leaves `salary_error` instead of failing the release.
+- **`ACCOUNTANT` role**: `token_required` refuses every blueprint except `auth` and `payroll_hub` (`ACCOUNTANT_BLUEPRINTS` in `auth_utils.py`). The accountant only sees released site-months (reports, work cards filed under the site minus REJECTED, notes); admins see every site. The frontend `Layout` keeps the accountant on the hub page.
+- **Notes** are per site-month, optionally about one employee; admins write them from the hub or the report editor's "שכר" pane, the accountant can reply. Authors delete their own (admins any).
+- **Sending** reports to the contractor (WhatsApp via the listener, email via Resend with several attachments) only from a release; every attempt is logged in `payroll_messages` (failures too).
+- **Contractor replies** (WhatsApp only): a successful send adds the contractor's DM chat to the listener's listen list (work-card intake only reads chats linked in `whatsapp_group_configs`, so this never creates work cards). Opening a site (or the refresh button) reads that chat back (`sync_replies`, 5s listener timeout, never fails the page) and stores the contractor's messages as `direction='IN'` rows, deduped by the listener `messageId` (`external_id`) and filed under the latest send to that number before the reply (`reply_to_id`), so a contractor with several sites gets each answer under the right site-month. Email replies are not read.
+- **Folder files** (`payroll_files`): Excel/PDF/docs (20MB, extension allow-list) in a month's own folder or a site's folder. The accountant sees site files only once the site-month is released; uploaders delete their own, admins any. Included in the ZIP downloads.
+- Demo data: `scripts/seed_payroll_hub_demo.py` (accountant `payroll@example.com` / `password123`).
 
 ## Local DB access (env gotcha)
 - The real `DATABASE_URL` lives in the **repo-root `.env`**. The Flask CLI auto-loads it, so `flask db upgrade` / `flask db current` etc. work as-is.

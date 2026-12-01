@@ -32,6 +32,9 @@ import Modal from '../components/Modal';
 import MonthPicker from '../components/MonthPicker';
 import { useAuth } from '../context/AuthContext';
 import { useNavigationGuard } from '../hooks/useNavigationGuard';
+import { usePayrollHub } from '../hooks/usePayrollHub';
+import NotesThread from '../components/payroll/NotesThread';
+import ReleasePanel from '../components/payroll/ReleasePanel';
 import { useToast } from '../hooks/useToast';
 import type { Site } from '../types';
 import { downloadBlobFile } from '../utils/fileDownload';
@@ -59,6 +62,7 @@ const splitCellKey = (key: string) => {
 const isReset = (draft: CellDraft): draft is { reset: true } => 'reset' in draft;
 
 const OTHER_SITE_NAMES_KEY = 'report-editor-other-site-names';
+const PAYROLL_PANE_KEY = 'report-editor-payroll-pane';
 /** 'off' when the user chose not to have the edit popover open on every selection. */
 const AUTO_POPOVER_KEY = 'report-editor-auto-popover';
 function readOtherSiteNamesPreference(): boolean {
@@ -139,6 +143,8 @@ export default function SiteReportEditorPage() {
   const [viewerIds, setViewerIds] = useState<string[]>([]);
   /** The employee the card pane / viewer tab shows: the last one selected in the sheet. */
   const [cardsEmployee, setCardsEmployee] = useState<CardEmployee | null>(null);
+  const payrollHub = usePayrollHub();
+  const [payrollOpen, setPayrollOpen] = useState(() => readStored(PAYROLL_PANE_KEY) === 'open');
 
   const cellDraftsRef = useRef(cellDrafts);
   cellDraftsRef.current = cellDrafts;
@@ -836,6 +842,13 @@ export default function SiteReportEditorPage() {
     cardsChannelRef.current?.postMessage(cardsFocusRef.current);
   }, [siteId, month, cardsEmployee]);
 
+  const togglePayroll = () => {
+    setPayrollOpen((open) => {
+      writeStored(PAYROLL_PANE_KEY, open ? 'closed' : 'open');
+      return !open;
+    });
+  };
+
   const toggleCards = () => {
     setCardsOpen((open) => {
       writeStored(CARDS_PANE_KEY, open ? 'closed' : 'open');
@@ -967,6 +980,24 @@ export default function SiteReportEditorPage() {
               )}
             </a>
           </div>
+
+          {payrollHub.can_release && (
+            <button
+              type="button"
+              data-testid="payroll-toggle"
+              aria-pressed={payrollOpen}
+              onClick={togglePayroll}
+              title="הערות לחשב/ת השכר ושחרור הדוחות למרכז השכר"
+              className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-sm font-semibold whitespace-nowrap ${
+                payrollOpen
+                  ? 'border-violet-300 bg-violet-50 text-violet-700 dark:border-violet-700 dark:bg-violet-900/30 dark:text-violet-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[18px]">account_balance</span>
+              שכר
+            </button>
+          )}
 
           <button
             data-testid="download-button"
@@ -1182,6 +1213,45 @@ export default function SiteReportEditorPage() {
             onClose={toggleCards}
             actionsFor={cardActionsFor}
           />
+        )}
+
+        {/* Payroll: notes for the accountant + release to the payroll hub */}
+        {payrollOpen && payrollHub.can_release && loadState === 'ready' && payload && (
+          <aside
+            data-testid="payroll-pane"
+            className="w-80 shrink-0 min-h-0 flex flex-col rounded-xl border border-violet-200 dark:border-violet-800 bg-white dark:bg-slate-800"
+          >
+            <div className="shrink-0 flex items-center gap-2 px-3 py-2 border-b border-slate-100 dark:border-slate-700">
+              <span className="material-symbols-outlined text-[18px] text-violet-600">account_balance</span>
+              <span className="font-semibold text-sm flex-1">מרכז שכר</span>
+              <a
+                href={`/${businessCode}/payroll-hub?month=${month}&site=${siteId}`}
+                className="text-xs text-primary hover:underline"
+              >
+                פתיחה
+              </a>
+              <button type="button" onClick={togglePayroll} className="w-7 h-7 grid place-items-center rounded-md hover:bg-slate-100 dark:hover:bg-slate-700" aria-label="סגירה">
+                <span className="material-symbols-outlined text-[18px]">close</span>
+              </button>
+            </div>
+            <div className="shrink-0 p-3 border-b border-slate-100 dark:border-slate-700">
+              <ReleasePanel siteId={siteId} month={month} refreshKey={`${payload.revision}|${isSaving}`} compact />
+            </div>
+            <div className="flex-1 min-h-0 p-3 flex flex-col">
+              <div className="shrink-0 text-xs font-semibold text-slate-500 mb-2">הערות לחשב/ת השכר</div>
+              <div className="flex-1 min-h-0">
+                <NotesThread
+                  key={`${siteId}|${month}`}
+                  siteId={siteId}
+                  month={month}
+                  employees={payload.model.employees}
+                  focusEmployeeId={selectedEmployee?.id ?? null}
+                  placeholder="מה חשוב שחשב/ת השכר ידעו על האתר או על העובד הנבחר?"
+                  emptyText="אין עדיין הערות. בחרו עובד בדוח כדי לכתוב עליו, או כתבו על האתר כולו."
+                />
+              </div>
+            </div>
+          </aside>
         )}
 
       </div>

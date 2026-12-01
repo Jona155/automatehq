@@ -25,7 +25,7 @@ export default function LoginPage() {
         navigate('/starter/businesses', { replace: true });
       } else if (business) {
         // Field managers land directly on their performance analytics.
-        const landing = user?.role === 'FIELD_MANAGER' ? 'analytics' : 'dashboard';
+        const landing = user?.role === 'FIELD_MANAGER' ? 'analytics' : user?.role === 'ACCOUNTANT' ? 'payroll-hub' : 'dashboard';
         navigate(`/${business.code}/${landing}`, { replace: true });
       }
     }
@@ -52,7 +52,7 @@ export default function LoginPage() {
       setError('לא משויך עסק לחשבון הזה');
       return;
     }
-    const landing = loggedInUser.role === 'FIELD_MANAGER' ? 'analytics' : 'dashboard';
+    const landing = loggedInUser.role === 'FIELD_MANAGER' ? 'analytics' : loggedInUser.role === 'ACCOUNTANT' ? 'payroll-hub' : 'dashboard';
     navigate(`/${businessCode}/${landing}`);
   };
 
