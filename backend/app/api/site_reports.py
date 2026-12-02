@@ -241,6 +241,7 @@ def approve_report_employee(site_id, report_type):
             base_revision=base_revision,
             employee_id=employee_id,
             user_id=g.current_user.id,
+            report_type=report_type,
         )
     except svc.ReportConflict as e:
         return api_response(

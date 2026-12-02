@@ -8,6 +8,7 @@ import pandas as pd
 from flask import Blueprint, request, g
 
 from ..auth_utils import token_required, role_required
+from ..models.sites import WITHOUT_SITE_NAME
 from ..repositories.employee_repository import EmployeeRepository
 from ..repositories.site_repository import SiteRepository
 from ..utils import normalize_phone
@@ -38,8 +39,8 @@ STATUS_MAP = {
     'דווח כחזר מבריחה': 'REPORTED_RETURNED_FROM_ESCAPE',
 }
 NEW_SITE_PREFIX = 'new:'
-# Report rows with no site are assigned to this dedicated site (created on demand) and kept active.
-WITHOUT_SITE_NAME = 'ללא אתר'
+# Report rows with no site are assigned to the dedicated WITHOUT_SITE_NAME site
+# (created on demand) and kept active.
 
 PASSPORT_COLUMNS = ['מספר דרכון', 'passport', 'passport_id', 'Passport', 'Passport ID']
 FIRST_NAME_COLUMNS = ['שם פרטי', 'first_name', 'first name']

@@ -19,7 +19,7 @@ from openpyxl.utils import get_column_letter
 from sqlalchemy import case, func
 
 from ...extensions import db
-from ...models.sites import Employee, Site
+from ...models.sites import WITHOUT_SITE_NAME, Employee, Site
 from ...models.work_cards import WorkCard, WorkCardDayEntry
 
 
@@ -776,6 +776,158 @@ def load_hours_matrix_for_sites(site_ids, processing_month, approved_only, inclu
                 site_data['other_site_ids'][employee_id_str] = per_day
 
     return _finalize()
+
+
+def without_site_ids(business_id):
+    """Ids of the business's "ללא אתר" site(s): where employees who currently
+    belong to no site are kept."""
+    return {
+        row[0]
+        for row in db.session.query(Site.id).filter(
+            Site.business_id == business_id,
+            func.trim(Site.site_name) == WITHOUT_SITE_NAME,
+        )
+    }
+
+
+def _salary_site_id(home_site_id, card_site_id, entries, days_in_month, no_site_ids):
+    """The one site whose Salary report lists the employee.
+
+    Their current site — unless that is "ללא אתר", in which case it is the site
+    of the latest day reported for them this month at a real site. With no such
+    day they stay under "ללא אתר", so they never drop out of the reports.
+    """
+    if home_site_id not in no_site_ids:
+        return home_site_id
+    latest_day, latest_site = 0, None
+    for entry in entries:
+        reported = bool(entry.day_status) or entry.total_hours is not None
+        if not reported or not 1 <= entry.day_of_month <= days_in_month:
+            continue
+        effective_site = entry.attributed_site_id or card_site_id
+        if effective_site is None or effective_site in no_site_ids:
+            continue
+        if entry.day_of_month > latest_day:
+            latest_day, latest_site = entry.day_of_month, effective_site
+    return latest_site or home_site_id
+
+
+def load_salary_matrix_for_sites(site_ids, processing_month, approved_only, include_inactive, business_id):
+    """The Salary report's data for ``site_ids``, in the shape
+    ``load_hours_matrix_for_sites`` returns.
+
+    Unlike the Summary report, which splits an employee's days between the
+    sites they worked at, the Salary report lists every employee exactly once
+    across all sites — at the site ``_salary_site_id`` picks — and that one row
+    carries all of their days for the month, whichever site each was worked at.
+
+    The card read per employee is the one the Summary report reads (approved
+    first, then the newest), so the two reports always show the same values.
+
+    Each site's data also carries ``day_sites`` {employee: {day: site id}}: the
+    site every reported day counts toward in the Summary report.
+    """
+    month = datetime.strptime(processing_month, '%Y-%m-%d').date()
+    unique_site_ids = list(dict.fromkeys(site_ids or []))
+    if not unique_site_ids:
+        return {}
+
+    site_results = {site_id: {**empty_site_data(), 'day_sites': {}} for site_id in unique_site_ids}
+    target_site_ids = set(unique_site_ids)
+    no_site_ids = without_site_ids(business_id)
+    days_in_month = calendar.monthrange(month.year, month.month)[1]
+
+    # Whoever can land in a target site's report: its own employees, and the
+    # "ללא אתר" employees (their report site depends on where they worked).
+    employee_query = db.session.query(Employee).filter(
+        Employee.business_id == business_id,
+        Employee.site_id.in_(list(target_site_ids | no_site_ids)),
+    )
+    if not include_inactive:
+        employee_query = employee_query.filter(Employee.is_active.is_(True))
+    employees = employee_query.all()
+    if not employees:
+        return site_results
+
+    # Same card choice as load_hours_matrix_for_sites.
+    ranked_cards = db.session.query(
+        WorkCard.id.label('work_card_id'),
+        WorkCard.site_id,
+        WorkCard.employee_id,
+        WorkCard.review_status,
+        WorkCard.monthly_total_hours,
+        func.row_number().over(
+            partition_by=WorkCard.employee_id,
+            order_by=[
+                case((WorkCard.review_status == 'APPROVED', 1), else_=2),
+                WorkCard.created_at.desc(),
+            ],
+        ).label('rank'),
+    ).filter(
+        WorkCard.business_id == business_id,
+        WorkCard.processing_month == month,
+        WorkCard.employee_id.in_([emp.id for emp in employees]),
+    )
+    if approved_only:
+        ranked_cards = ranked_cards.filter(WorkCard.review_status == 'APPROVED')
+    ranked_cards = ranked_cards.subquery()
+    cards_by_employee = {
+        row.employee_id: row
+        for row in db.session.query(
+            ranked_cards.c.work_card_id,
+            ranked_cards.c.site_id,
+            ranked_cards.c.employee_id,
+            ranked_cards.c.review_status,
+            ranked_cards.c.monthly_total_hours,
+        ).filter(ranked_cards.c.rank == 1).all()
+    }
+
+    entries_by_card = {}
+    if cards_by_employee:
+        for entry in db.session.query(
+            WorkCardDayEntry.work_card_id,
+            WorkCardDayEntry.day_of_month,
+            WorkCardDayEntry.total_hours,
+            WorkCardDayEntry.day_status,
+            WorkCardDayEntry.attributed_site_id,
+            WorkCardDayEntry.comment,
+        ).filter(
+            WorkCardDayEntry.work_card_id.in_([row.work_card_id for row in cards_by_employee.values()])
+        ).all():
+            entries_by_card.setdefault(entry.work_card_id, []).append(entry)
+
+    for employee in employees:
+        card = cards_by_employee.get(employee.id)
+        entries = entries_by_card.get(card.work_card_id, []) if card is not None else []
+        salary_site_id = _salary_site_id(
+            employee.site_id, card.site_id if card is not None else None,
+            entries, days_in_month, no_site_ids,
+        )
+        if salary_site_id not in target_site_ids:
+            continue
+        site_data = site_results[salary_site_id]
+        site_data['employees'].append(employee)
+        if card is None:
+            continue
+        employee_key = str(employee.id)
+        site_data['status_map'][employee_key] = card.review_status
+        if card.monthly_total_hours is not None:
+            site_data['monthly_totals'][employee_key] = float(card.monthly_total_hours)
+        for entry in entries:
+            if entry.day_status:
+                site_data['status_matrix'].setdefault(employee_key, {})[entry.day_of_month] = entry.day_status
+            elif entry.total_hours is not None:
+                site_data['matrix'].setdefault(employee_key, {})[entry.day_of_month] = float(entry.total_hours)
+            if entry.comment:
+                site_data['comment_matrix'].setdefault(employee_key, {})[entry.day_of_month] = entry.comment
+            if entry.day_status or entry.total_hours is not None:
+                site_data['day_sites'].setdefault(employee_key, {})[entry.day_of_month] = (
+                    entry.attributed_site_id or card.site_id
+                )
+
+    for site_data in site_results.values():
+        site_data['employees'] = _sort_employees_for_export(site_data['employees'])
+    return site_results
 
 
 def other_site_labels_for_site(site_id, site_data, business_id):
