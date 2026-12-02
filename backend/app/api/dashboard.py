@@ -59,6 +59,14 @@ def _set_cached(key: Tuple[str, str], data: Dict[str, Any]) -> None:
     _CACHE[key] = {"ts": datetime.now(timezone.utc), "data": data}
 
 
+def _has_open_card_work(row) -> bool:
+    """Whether cards filed under a site still need something done this month."""
+    return any(int(value or 0) > 0 for value in (
+        row.needs_review, row.needs_assignment, row.rejected,
+        row.extractions_processing, row.extractions_failed,
+    ))
+
+
 def invalidate_business_cache(business_id) -> None:
     """Drop all cached dashboard payloads for a business — call on writes that affect aggregates."""
     bid = str(business_id)
@@ -233,27 +241,60 @@ def get_dashboard_summary():
             "work_cards": [work_card_map.get(m, 0) for m in months],
         }
 
-        # Sites review table — per-site status breakdown for the selected month
+        # Sites review table — per-site status breakdown for the selected month.
+        #
+        # People counts (employees / with card / approved / missing): for the
+        # month, each active employee counts at exactly one site — the site of
+        # the card the site reports read for them (approved first, then newest;
+        # see load_hours_matrix_for_sites), or their home site while they have
+        # no card. An employee moved to another site after their card was filed
+        # therefore stays with the card's site, and a site whose cards belong to
+        # employees homed elsewhere still shows up.
+        ranked_cards = (
+            db.session.query(
+                WorkCard.employee_id.label("employee_id"),
+                WorkCard.site_id.label("site_id"),
+                WorkCard.review_status.label("review_status"),
+                func.row_number().over(
+                    partition_by=WorkCard.employee_id,
+                    order_by=[
+                        case((WorkCard.review_status == 'APPROVED', 1), else_=2),
+                        WorkCard.created_at.desc(),
+                    ],
+                ).label("rank"),
+            )
+            .filter(
+                WorkCard.business_id == g.business_id,
+                WorkCard.processing_month == month_start,
+                WorkCard.employee_id.isnot(None),
+            )
+            .subquery()
+        )
+        counted_site = func.coalesce(ranked_cards.c.site_id, Employee.site_id)
         emp_sub = (
             db.session.query(
-                Employee.site_id.label("site_id"),
+                counted_site.label("site_id"),
                 func.count(Employee.id).label("active_employee_count"),
+                func.count(ranked_cards.c.employee_id).label("employees_with_cards"),
+                func.count(case(
+                    (ranked_cards.c.review_status == 'APPROVED', Employee.id),
+                )).label("approved"),
+            )
+            .outerjoin(
+                ranked_cards,
+                and_(ranked_cards.c.employee_id == Employee.id, ranked_cards.c.rank == 1),
             )
             .filter(Employee.business_id == g.business_id, Employee.is_active.is_(True))
-            .group_by(Employee.site_id)
+            .group_by(counted_site)
             .subquery()
         )
 
-        # Count unique employees per site (not raw cards) so that multiple
-        # uploads for the same employee don't inflate totals or hide missing ones.
+        # Review workload: the cards filed under each site, counted per unique
+        # employee so multiple uploads for one employee don't inflate totals.
         # Also includes extraction status counts via LEFT JOIN to avoid a separate subquery.
         wc_sub = (
             db.session.query(
                 WorkCard.site_id.label("site_id"),
-                func.count(func.distinct(WorkCard.employee_id)).label("employees_with_cards"),
-                func.count(func.distinct(case(
-                    (WorkCard.review_status == 'APPROVED', WorkCard.employee_id),
-                ))).label("approved"),
                 func.count(func.distinct(case(
                     (WorkCard.review_status == 'NEEDS_REVIEW', WorkCard.employee_id),
                 ))).label("needs_review"),
@@ -293,8 +334,8 @@ def get_dashboard_summary():
                 Site.id.label("site_id"),
                 Site.site_name.label("site_name"),
                 func.coalesce(emp_sub.c.active_employee_count, 0).label("active_employee_count"),
-                func.coalesce(wc_sub.c.employees_with_cards, 0).label("employees_with_cards"),
-                func.coalesce(wc_sub.c.approved, 0).label("approved"),
+                func.coalesce(emp_sub.c.employees_with_cards, 0).label("employees_with_cards"),
+                func.coalesce(emp_sub.c.approved, 0).label("approved"),
                 func.coalesce(wc_sub.c.needs_review, 0).label("needs_review"),
                 func.coalesce(wc_sub.c.needs_assignment, 0).label("needs_assignment"),
                 func.coalesce(wc_sub.c.rejected, 0).label("rejected"),
@@ -303,8 +344,8 @@ def get_dashboard_summary():
                 func.coalesce(export_sub.c.export_count, 0).label("export_count"),
                 export_sub.c.last_exported_at.label("last_exported_at"),
             )
-            # LEFT JOIN so active sites with ZERO uploaded cards still appear
-            # (they show employees_with_cards=0 => missing = full headcount).
+            # LEFT JOINs so an active site appears with ZERO uploaded cards
+            # (missing = its whole headcount) or with cards but no employees.
             .outerjoin(wc_sub, wc_sub.c.site_id == Site.id)
             .outerjoin(emp_sub, emp_sub.c.site_id == Site.id)
             .outerjoin(export_sub, export_sub.c.site_id == Site.id)
@@ -324,7 +365,9 @@ def get_dashboard_summary():
               "export_count": int(row.export_count),
               "last_exported_at": row.last_exported_at.isoformat() if row.last_exported_at else None}
              for row in review_rows
-             if int(row.active_employee_count) > 0],
+             # A site with no employees this month still shows while cards
+             # filed under it need work (e.g. waiting for assignment).
+             if int(row.active_employee_count) > 0 or _has_open_card_work(row)],
             key=lambda x: x["needs_review"] + x["needs_assignment"],
             reverse=True,
         )
