@@ -12,7 +12,7 @@ export interface User {
   full_name: string;
   email: string;
   phone_number?: string;
-  role: 'ADMIN' | 'OPERATOR_MANAGER' | 'EMPLOYEE' | 'RESPONSIBLE_EMPLOYEE' | 'APPLICATION_MANAGER' | 'FIELD_MANAGER';
+  role: 'ADMIN' | 'OPERATOR_MANAGER' | 'EMPLOYEE' | 'RESPONSIBLE_EMPLOYEE' | 'APPLICATION_MANAGER' | 'FIELD_MANAGER' | 'ACCOUNTANT';
   is_active: boolean;
   created_at: string;
   updated_at: string;

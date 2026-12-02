@@ -1,4 +1,4 @@
-import { Outlet, useMatch, useNavigate } from 'react-router-dom';
+import { Navigate, Outlet, useMatch, useNavigate, useParams } from 'react-router-dom';
 import { SidebarProvider } from '../context/SidebarContext';
 import { useAuth } from '../context/AuthContext';
 import Sidebar from './Sidebar';
@@ -36,7 +36,15 @@ function ImpersonationBanner() {
 function LayoutContent() {
   const isReviewRoute = Boolean(useMatch('/:businessCode/sites/:siteId/review'));
   const isReportEditorRoute = Boolean(useMatch('/:businessCode/sites/:siteId/reports'));
-  const isFullBleed = isReviewRoute || isReportEditorRoute;
+  const isDriveRoute = Boolean(useMatch('/:businessCode/drive'));
+  const isFullBleed = isReviewRoute || isReportEditorRoute || isDriveRoute;
+  const { user } = useAuth();
+  const { businessCode } = useParams();
+
+  // The payroll accountant works in the drive only.
+  if (user?.role === 'ACCOUNTANT' && !isDriveRoute) {
+    return <Navigate to={`/${businessCode}/drive`} replace />;
+  }
 
   return (
     <div className="h-screen bg-background-light dark:bg-background-dark flex flex-col font-display text-slate-900 dark:text-white overflow-hidden">

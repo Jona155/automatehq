@@ -29,6 +29,7 @@ import AdminRoute from './components/AdminRoute';
 import StarterRoute from './components/StarterRoute';
 import StarterLayout from './components/StarterLayout';
 import StarterBusinessesPage from './pages/StarterBusinessesPage';
+import DrivePage from './pages/DrivePage';
 
 function App() {
   return (
@@ -53,6 +54,7 @@ function App() {
               {/* Full-window work card viewer, opened in its own tab from the report editor */}
               <Route path="/:businessCode/sites/:siteId/reports/cards" element={<ReportCardsViewerPage />} />
               <Route element={<Layout />}>
+                <Route path="/:businessCode/drive" element={<DrivePage />} />
                 <Route path="/:businessCode/dashboard" element={<DashboardPage />} />
                 <Route path="/:businessCode/analytics" element={<AnalyticsScorecardPage />} />
                 <Route path="/:businessCode/analytics/sites/:siteId" element={<AnalyticsSiteDetailPage />} />

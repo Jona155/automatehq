@@ -11,6 +11,7 @@ const ROLE_LABELS: Record<string, string> = {
   ADMIN: 'מנהל',
   OPERATOR_MANAGER: 'מנהל תפעול',
   FIELD_MANAGER: 'מנהל שטח',
+  ACCOUNTANT: 'חשב/ת שכר',
 };
 
 export default function UsersPage() {
@@ -40,7 +41,7 @@ export default function UsersPage() {
     email: '',
     password: '',
     phone_number: '',
-    role: 'ADMIN' as 'ADMIN' | 'OPERATOR_MANAGER' | 'FIELD_MANAGER',
+    role: 'ADMIN' as 'ADMIN' | 'OPERATOR_MANAGER' | 'FIELD_MANAGER' | 'ACCOUNTANT',
   });
   const [siteIds, setSiteIds] = useState<string[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
@@ -87,8 +88,8 @@ export default function UsersPage() {
 
   const handleOpenEdit = (user: User) => {
     setEditingUser(user);
-    const role: 'ADMIN' | 'OPERATOR_MANAGER' | 'FIELD_MANAGER' =
-      user.role === 'OPERATOR_MANAGER' || user.role === 'FIELD_MANAGER' ? user.role : 'ADMIN';
+    const role: 'ADMIN' | 'OPERATOR_MANAGER' | 'FIELD_MANAGER' | 'ACCOUNTANT' =
+      user.role === 'OPERATOR_MANAGER' || user.role === 'FIELD_MANAGER' || user.role === 'ACCOUNTANT' ? user.role : 'ADMIN';
     setFormData({
       full_name: user.full_name,
       email: user.email ?? '',
@@ -396,13 +397,14 @@ export default function UsersPage() {
                 </label>
                 <select
                   value={formData.role}
-                  onChange={(e) => setFormData({ ...formData, role: e.target.value as 'ADMIN' | 'OPERATOR_MANAGER' | 'FIELD_MANAGER' })}
+                  onChange={(e) => setFormData({ ...formData, role: e.target.value as 'ADMIN' | 'OPERATOR_MANAGER' | 'FIELD_MANAGER' | 'ACCOUNTANT' })}
                   disabled={editingUser?.id === currentUser?.id}
                   className="w-full px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:ring-2 focus:ring-primary/50 focus:border-primary outline-none transition-all"
                 >
                   <option value="ADMIN">מנהל</option>
                   <option value="OPERATOR_MANAGER">מנהל תפעול</option>
                   <option value="FIELD_MANAGER">מנהל שטח</option>
+                  <option value="ACCOUNTANT">חשב/ת שכר (Drive בלבד)</option>
                 </select>
                 {editingUser?.id === currentUser?.id && (
                   <p className="text-xs text-slate-500 mt-1">לא ניתן לשנות את התפקיד של עצמך</p>

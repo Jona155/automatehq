@@ -10,6 +10,7 @@ from .whatsapp import WhatsAppGroupConfig, WhatsAppIngestedMessage
 from .auth import AuthOtpChallenge
 from .absences import AbsenceMonthSettings, AbsenceEmployeeExclusion, AbsenceEmployeeDaySettings
 from .report_adjustments import ReportAdjustment, ReportNote, ReportRevision
+from .drive import DriveFile
 
 __all__ = [
     'Business',
@@ -36,4 +37,5 @@ __all__ = [
     'ReportAdjustment',
     'ReportNote',
     'ReportRevision',
+    'DriveFile',
 ]

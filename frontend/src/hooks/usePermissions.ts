@@ -7,13 +7,15 @@ export function usePermissions() {
   const isApplicationManager = user?.role === 'APPLICATION_MANAGER';
 
   const isFieldManager = user?.role === 'FIELD_MANAGER';
+  const isAccountant = user?.role === 'ACCOUNTANT';
 
   return {
     isAdmin,
     isOperatorManager,
     isFieldManager,
+    isAccountant,
     isApplicationManager,
-    canUpload: true,
+    canUpload: !isAccountant,
     canEditHours: isAdmin,
     canApprove: isAdmin,
     canDelete: isAdmin,
