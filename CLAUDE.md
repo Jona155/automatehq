@@ -59,7 +59,7 @@ worker/     Background extraction worker (Python)
 | `/api/sites/tariff-import` | `api/site_tariff_import.py` | Site tariff bulk import |
 | `/api/sites` | `api/site_hours_import.py` | Site hours bulk import (shares the `sites` prefix) |
 | `/api/sites` | `api/site_reports.py` | Report preview & editing: `/<site_id>/reports/<summary\|salary>` (shares the `sites` prefix) |
-| `/api/payroll-hub` | `api/payroll_hub.py` | The vault (הכספת): releases, folders, files, downloads (+ parked: notes, sending, replies) |
+| `/api/vault` | `api/vault.py` | The vault (הכספת): browse work cards, live reports and files by site or employee |
 
 Prefixes above are read from the `Blueprint(...)` declarations in `backend/app/api/`.
 `work_cards` is the one that uses an underscore — assuming a hyphen there yields a 404.
@@ -135,13 +135,12 @@ Prefixes above are read from the `Blueprint(...)` declarations in `backend/app/a
 - The preview model (`report_model.py`) is read off the generated workbook, so preview and download cannot diverge.
 - Days worked at another site show the generic `עבד באתר אחר` marker. `show_other_site_names=true` (editor preview, single-site summary export, all-sites export) names the site instead; it is off by default and the golden files pin the default.
 
-## The vault (הכספת) — payroll hub backend
-- The company's internal drive for finished payroll material, at `/:businessCode/vault`, behind `PAYROLL_HUB_ENABLED=true` (off by default). The UI is folders only: months › released sites › the site's reports (XLSX), work cards per employee, and uploaded files. Backend names stay "payroll hub": `api/payroll_hub.py` (`/api/payroll-hub`), `services/payroll_hub_service.py`, tables `payroll_releases`, `payroll_notes`, `payroll_messages`, `payroll_files`.
-- **Release** = an admin puts a site-month into the vault from the report editor ("הכספת" button): both reports' XLSX bytes and preview models are frozen on the release (summary built exactly like the download). Releasing again adds a version; withdrawing removes it from the vault. `release-status` compares a fingerprint of the current report values to say whether data changed since. A release never changes attendance data. A missing salary template leaves `salary_error` instead of failing the release.
-- **`ACCOUNTANT` role**: `token_required` refuses every blueprint except `auth` and `payroll_hub` (`ACCOUNTANT_BLUEPRINTS` in `auth_utils.py`). The accountant only sees released site-months; the frontend `Layout` keeps her on the vault page.
-- **Folder files** (`payroll_files`): Excel/PDF/docs (20MB, extension allow-list) in a month's folder or a site's folder; site files are visible to the accountant only once released; uploaders delete their own, admins any. Included in ZIP downloads.
-- **Parked UI, live backend:** a reports viewer (side-by-side compare), notes per site-month, sending reports to the contractor and reading WhatsApp replies were built and then taken out of the UI (2026-12-01) to ship folders first; the endpoints and tests remain (see git history of `frontend/src/pages/PayrollHubPage.tsx`). Reply sync adds the contractor DM to the listener's listen list on send — safe because work-card intake only reads chats in `whatsapp_group_configs`.
-- Demo data: `scripts/seed_payroll_hub_demo.py` (accountant `payroll@example.com` / `password123`).
+## The vault (הכספת)
+- The organization's drive at `/:businessCode/vault`, behind `VAULT_ENABLED=true` (off by default). API `api/vault.py` (`/api/vault`), logic `services/vault_service.py`, table `vault_files` (the only stored data: files people add).
+- Everything else is **live**: browse **by site** (site › months › the site's Summary/Salary reports built on download exactly like the existing exports, work cards by employee, files) or **by employee** (employee › months › their work cards from every site). A month folder exists only if it has a visible work card (has a file, not `REJECTED`/`SPLITTING`) or a vault file. Inactive sites are listed only if they hold material; employees only if they have a visible card (search by name/passport, first 200).
+- Files: Excel/PDF/docs (20MB, extension allow-list) in a site's month folder; uploaders delete their own, admins any. ZIPs per site-month (reports + cards + files) and per employee-month.
+- Roles: `ADMIN` and `ACCOUNTANT`. `token_required` refuses every blueprint except `auth` and `vault` for `ACCOUNTANT` (`ACCOUNTANT_BLUEPRINTS` in `auth_utils.py`); the frontend `Layout` keeps the accountant on the vault page.
+- Demo data: `scripts/seed_vault_demo.py` (accountant `payroll@example.com` / `password123`, generated SVG card images for demo cards, sample files).
 
 ## Local DB access (env gotcha)
 - The real `DATABASE_URL` lives in the **repo-root `.env`**. The Flask CLI auto-loads it, so `flask db upgrade` / `flask db current` etc. work as-is.

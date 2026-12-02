@@ -1,14 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
-  deleteHubFile,
-  downloadHubFile,
-  getHubFiles,
-  hubErrorMessage,
-  uploadHubFile,
-  type HubFile,
-} from '../../api/payrollHub';
+  deleteVaultFile,
+  downloadVaultFile,
+  uploadSiteFile,
+  vaultErrorMessage,
+  type VaultFile,
+} from '../../api/vault';
 import { downloadBlobFile } from '../../utils/fileDownload';
-import { formatDateTime } from './format';
+import { formatDateTime, formatSize } from './VaultParts';
 
 const ACCEPT = '.xlsx,.xls,.xlsm,.csv,.pdf,.doc,.docx,.txt,.png,.jpg,.jpeg,.zip';
 
@@ -26,54 +25,33 @@ const ICONS: Record<string, { icon: string; className: string }> = {
   zip: { icon: 'folder_zip', className: 'text-amber-500' },
 };
 
-const formatSize = (bytes: number) =>
-  bytes > 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
-
 interface FolderFilesProps {
+  siteId: string;
+  /** 'YYYY-MM' */
   month: string;
-  /** The site's folder; omitted for the month's own folder. */
-  siteId?: string | null;
-  initialFiles?: HubFile[];
-  title?: string;
+  files: VaultFile[];
+  onChange: (files: VaultFile[]) => void;
   onNotice: (message: string, type: 'success' | 'error' | 'info') => void;
-  onChange?: (files: HubFile[]) => void;
 }
 
-/** Files added to a folder of the hub (Excel, PDF…): upload, download, delete. */
-export default function FolderFiles({ month, siteId, initialFiles, title, onNotice, onChange }: FolderFilesProps) {
-  const [files, setFiles] = useState<HubFile[] | null>(initialFiles ?? null);
+/** Files added to a site's month folder (Excel, PDF…): upload, download, delete. */
+export default function FolderFiles({ siteId, month, files, onChange, onNotice }: FolderFilesProps) {
   const [uploading, setUploading] = useState(0);
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    if (initialFiles) {
-      setFiles(initialFiles);
-      return;
-    }
-    let cancelled = false;
-    setFiles(null);
-    getHubFiles(month, siteId)
-      .then((value) => { if (!cancelled) setFiles(value); })
-      .catch(() => { if (!cancelled) setFiles([]); });
-    return () => { cancelled = true; };
-  }, [month, siteId, initialFiles]);
-
-  const update = (next: HubFile[]) => {
-    setFiles(next);
-    onChange?.(next);
-  };
+  const update = (next: VaultFile[]) => onChange(next);
 
   const upload = async (list: FileList | File[]) => {
     const items = Array.from(list);
     if (!items.length) return;
     setUploading(items.length);
-    let latest: HubFile[] | null = null;
+    let latest: VaultFile[] | null = null;
     for (const file of items) {
       try {
-        latest = await uploadHubFile(month, file, siteId);
+        latest = await uploadSiteFile(siteId, month, file);
       } catch (err) {
-        onNotice(`${file.name}: ${hubErrorMessage(err, 'ההעלאה נכשלה')}`, 'error');
+        onNotice(`${file.name}: ${await vaultErrorMessage(err, 'ההעלאה נכשלה')}`, 'error');
       }
       setUploading((n) => n - 1);
     }
@@ -83,21 +61,21 @@ export default function FolderFiles({ month, siteId, initialFiles, title, onNoti
     }
   };
 
-  const download = async (file: HubFile) => {
+  const download = async (file: VaultFile) => {
     try {
-      downloadBlobFile(await downloadHubFile(file.id), file.file_name);
+      downloadBlobFile(await downloadVaultFile(file.id), file.file_name);
     } catch (err) {
-      onNotice(hubErrorMessage(err, 'ההורדה נכשלה'), 'error');
+      onNotice(await vaultErrorMessage(err, 'ההורדה נכשלה'), 'error');
     }
   };
 
-  const remove = async (file: HubFile) => {
+  const remove = async (file: VaultFile) => {
     if (!window.confirm(`למחוק את ${file.file_name}?`)) return;
     try {
-      await deleteHubFile(file.id);
-      update((files ?? []).filter((f) => f.id !== file.id));
+      await deleteVaultFile(file.id);
+      update(files.filter((f) => f.id !== file.id));
     } catch (err) {
-      onNotice(hubErrorMessage(err, 'המחיקה נכשלה'), 'error');
+      onNotice(await vaultErrorMessage(err, 'המחיקה נכשלה'), 'error');
     }
   };
 
@@ -111,7 +89,7 @@ export default function FolderFiles({ month, siteId, initialFiles, title, onNoti
     >
       <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-100 dark:border-slate-700">
         <span className="material-symbols-outlined text-[18px] text-slate-400">attach_file</span>
-        <span className="text-sm font-semibold flex-1">{title ?? 'קבצים בתיקייה'}</span>
+        <span className="text-sm font-semibold flex-1">קבצים</span>
         <span className="text-xs text-slate-400 hidden sm:inline">אפשר לגרור קבצים לכאן</span>
         <input
           ref={inputRef}
@@ -132,13 +110,12 @@ export default function FolderFiles({ month, siteId, initialFiles, title, onNoti
           {uploading ? `מעלה (${uploading})…` : 'העלאת קובץ'}
         </button>
       </div>
-      {files === null && <p className="px-3 py-4 text-sm text-slate-400">טוען…</p>}
-      {files && files.length === 0 && (
+      {files.length === 0 && (
         <p className="px-3 py-4 text-sm text-slate-400">
-          אין קבצים. אפשר להוסיף כאן קבצי Excel, PDF ומסמכים נוספים לחודש.
+          אין קבצים. אפשר להוסיף כאן קבצי Excel, PDF ומסמכים נוספים לאתר בחודש זה.
         </p>
       )}
-      {files && files.length > 0 && (
+      {files.length > 0 && (
         <ul className="divide-y divide-slate-100 dark:divide-slate-700">
           {files.map((file) => {
             const ext = file.file_name.includes('.') ? file.file_name.split('.').pop()!.toLowerCase() : '';

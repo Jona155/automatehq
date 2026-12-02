@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react';
-import { getHubStatus, type HubStatus } from '../api/payrollHub';
+import { getVaultStatus, type VaultStatus } from '../api/vault';
 import { useAuth } from '../context/AuthContext';
 
-const OFF: HubStatus = { enabled: false, can_view: false, can_release: false };
-let cached: { userId: string; status: HubStatus } | null = null;
+const OFF: VaultStatus = { enabled: false, can_view: false };
+let cached: { userId: string; status: VaultStatus } | null = null;
 
-/** What the payroll hub lets the current user do (all false until the server answers). */
-export function usePayrollHub(): HubStatus {
+/** Whether the vault is on and the current user may open it (false until the server answers). */
+export function useVault(): VaultStatus {
   const { user } = useAuth();
   const userId = user?.id ?? '';
-  const [status, setStatus] = useState<HubStatus>(() => (cached && cached.userId === userId ? cached.status : OFF));
+  const [status, setStatus] = useState<VaultStatus>(() => (cached && cached.userId === userId ? cached.status : OFF));
 
   useEffect(() => {
     if (!userId) return;
@@ -18,7 +18,7 @@ export function usePayrollHub(): HubStatus {
       return;
     }
     let cancelled = false;
-    getHubStatus()
+    getVaultStatus()
       .then((value) => {
         cached = { userId, status: value };
         if (!cancelled) setStatus(value);

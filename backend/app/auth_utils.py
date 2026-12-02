@@ -6,7 +6,7 @@ from flask import request, jsonify, current_app
 from .repositories.user_repository import UserRepository
 
 # Blueprints an ACCOUNTANT user may call (see token_required).
-ACCOUNTANT_BLUEPRINTS = frozenset({'auth', 'payroll_hub'})
+ACCOUNTANT_BLUEPRINTS = frozenset({'auth', 'vault'})
 
 def encode_auth_token(user_id):
     """
@@ -196,7 +196,7 @@ def token_required(f):
         except Exception:
              return jsonify({'message': 'Token is invalid', 'success': False, 'error': 'Unauthorized'}), 401
 
-        # The payroll accountant works in the payroll hub only; every other
+        # The payroll accountant works in the vault only; every other
         # endpoint (including ones guarded by token_required alone) is closed.
         if current_user.role == 'ACCOUNTANT' and request.blueprint not in ACCOUNTANT_BLUEPRINTS:
             return jsonify({'message': 'Insufficient permissions', 'success': False, 'error': 'Forbidden'}), 403

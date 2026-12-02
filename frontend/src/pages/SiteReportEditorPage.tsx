@@ -32,9 +32,6 @@ import Modal from '../components/Modal';
 import MonthPicker from '../components/MonthPicker';
 import { useAuth } from '../context/AuthContext';
 import { useNavigationGuard } from '../hooks/useNavigationGuard';
-import { useOnClickOutside } from '../hooks/useOnClickOutside';
-import { usePayrollHub } from '../hooks/usePayrollHub';
-import ReleasePanel from '../components/payroll/ReleasePanel';
 import { useToast } from '../hooks/useToast';
 import type { Site } from '../types';
 import { downloadBlobFile } from '../utils/fileDownload';
@@ -142,11 +139,6 @@ export default function SiteReportEditorPage() {
   const [viewerIds, setViewerIds] = useState<string[]>([]);
   /** The employee the card pane / viewer tab shows: the last one selected in the sheet. */
   const [cardsEmployee, setCardsEmployee] = useState<CardEmployee | null>(null);
-  const payrollHub = usePayrollHub();
-  const [vaultOpen, setVaultOpen] = useState(false);
-  const vaultMenuRef = useRef<HTMLDivElement | null>(null);
-  const closeVault = useCallback(() => setVaultOpen(false), []);
-  useOnClickOutside(vaultMenuRef, closeVault, vaultOpen);
 
   const cellDraftsRef = useRef(cellDrafts);
   cellDraftsRef.current = cellDrafts;
@@ -976,45 +968,6 @@ export default function SiteReportEditorPage() {
             </a>
           </div>
 
-          {payrollHub.can_release && (
-            <div ref={vaultMenuRef} className="relative">
-              <button
-                type="button"
-                data-testid="vault-toggle"
-                aria-expanded={vaultOpen}
-                onClick={() => setVaultOpen((open) => !open)}
-                title="שחרור הדוחות של האתר לכספת"
-                className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-sm font-semibold whitespace-nowrap ${
-                  vaultOpen
-                    ? 'border-violet-300 bg-violet-50 text-violet-700 dark:border-violet-700 dark:bg-violet-900/30 dark:text-violet-300'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
-                }`}
-              >
-                <span className="material-symbols-outlined text-[18px]">inventory_2</span>
-                הכספת
-                <span className="material-symbols-outlined text-[16px]">expand_more</span>
-              </button>
-              {vaultOpen && loadState === 'ready' && payload && (
-                <div
-                  data-testid="vault-menu"
-                  className="absolute top-full mt-2 end-0 z-40 w-80 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-lg p-3 space-y-2"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined text-[18px] text-violet-600">inventory_2</span>
-                    <span className="font-semibold text-sm flex-1">הכספת</span>
-                    <a href={`/${businessCode}/vault?month=${month}&dsite=${siteId}`} className="text-xs text-primary hover:underline">
-                      לתיקיית האתר
-                    </a>
-                  </div>
-                  <p className="text-xs text-slate-500">
-                    שחרור מכניס את דוחות הסיכום והשכר של החודש לכספת, בדיוק כפי שהם עכשיו, יחד עם כרטיסי העבודה של האתר.
-                  </p>
-                  <ReleasePanel siteId={siteId} month={month} refreshKey={`${payload.revision}|${isSaving}`} />
-                </div>
-              )}
-            </div>
-          )}
-
           <button
             data-testid="download-button"
             onClick={() => { void download(); }}
@@ -1230,7 +1183,6 @@ export default function SiteReportEditorPage() {
             actionsFor={cardActionsFor}
           />
         )}
-
 
       </div>
 
