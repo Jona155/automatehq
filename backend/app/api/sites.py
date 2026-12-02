@@ -973,6 +973,13 @@ def export_salary_template_site(site_id):
         download_name=download_name
     )
 
+def _has_reported_days(site_data):
+    """Whether a site's report data holds any hours or status day."""
+    return bool(site_data) and (
+        any(site_data.get('matrix', {}).values()) or any(site_data.get('status_matrix', {}).values())
+    )
+
+
 @sites_bp.route('/salary-template/export-batch', methods=['GET'])
 @token_required
 @role_required('ADMIN')
@@ -993,11 +1000,9 @@ def export_salary_template_batch():
     started_at = time.perf_counter()
     total_employee_count = 0
     with QueryCounter(db.engine) as query_counter:
-        sites = repo.get_all_for_business(g.business_id)
-        if not include_inactive_sites:
-            sites = [site for site in sites if site.is_active]
+        all_sites = repo.get_all_for_business(g.business_id)
         sites = sorted(
-            sites,
+            all_sites,
             key=lambda s: (
                 (s.site_name or '').strip().lower(),
                 (s.site_code or '').strip().lower(),
@@ -1020,6 +1025,14 @@ def export_salary_template_batch():
             business_id=g.business_id,
             report_type=REPORT_SALARY,
         )
+        if not include_inactive_sites:
+            # Each employee is in one sheet only: their current site's. An
+            # inactive site is therefore kept when it is the only place an
+            # employee's hours for the month can appear.
+            sites = [
+                site for site in sites
+                if site.is_active or _has_reported_days(site_matrices.get(site.id))
+            ]
 
         try:
             total_employee_count = populate_salary_batch_workbook(workbook, sites, site_matrices, month)

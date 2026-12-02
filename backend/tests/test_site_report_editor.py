@@ -613,8 +613,9 @@ class SiteReportEditorTests(unittest.TestCase):
             'employee_id': self.alice_id, 'day': 10, 'site_id': str(self._other_site().id),
             'site_name': 'Second Site', 'value': {'hours': 8.0, 'status': None},
         }])
-        # The Salary report shows no marker for such a day, but it is just as locked.
-        self.assertEqual(len(self._get('salary')['days_at_other_sites']), 1)
+        # The Salary report shows the employee's whole month whatever the site,
+        # so there the day is neither missing nor locked.
+        self.assertEqual(self._get('salary')['days_at_other_sites'], [])
 
     def test_typing_over_an_other_site_day_is_still_refused(self):
         self._lend_alice_to_another_site()

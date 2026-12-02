@@ -1226,6 +1226,9 @@ export default function SiteReportEditorPage() {
               <div data-testid="cell-error" className="rounded-md bg-red-50 border border-red-200 text-red-800 px-2.5 py-1.5 text-xs">{selectedError}</div>
             )}
 
+            {/* Which site a day counts toward only matters to the Summary report:
+                the Salary report shows an employee's whole month in one row. */}
+            {reportType === 'summary' && (
             <MoveDaysControl
               key={`${selectionSignature}|${payload?.revision ?? 0}`}
               sites={moveSiteOptions}
@@ -1241,6 +1244,7 @@ export default function SiteReportEditorPage() {
               busy={isMoving}
               onMove={(targetSiteId) => { void moveDays(targetSiteId); }}
             />
+            )}
 
             {editableTargets.length > 0 && (
             <>

@@ -5,6 +5,11 @@ from ..extensions import db
 from ..utils import utc_now
 
 
+# The dedicated site that holds employees who currently belong to no site.
+# The employee import creates it on demand; reports treat it as "not a real site".
+WITHOUT_SITE_NAME = 'ללא אתר'
+
+
 class Site(db.Model):
     __tablename__ = 'sites'
 

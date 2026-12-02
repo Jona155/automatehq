@@ -38,6 +38,7 @@ from .report_export import (
     OTHER_SITE_NAMED_PREFIX,
     STATUS_DAY_LABELS,
     load_hours_matrix_for_sites,
+    load_salary_matrix_for_sites,
     other_site_labels_for_site,
 )
 from .report_model import REPORT_SALARY, REPORT_SUMMARY, REPORT_TYPES, build_report_model
@@ -177,6 +178,11 @@ def overlay_site_results(site_results, business_id, month, report_type=None, for
 
     Adjustments are matched by employee and day only — never by position — and
     one that no longer has a home is left unapplied rather than moved.
+
+    The Salary report lists an employee at one site with their whole month, so
+    there a legacy row follows the employee: it applies to their row whichever
+    site it was saved at, on a day that site's Summary report shows it on (the
+    day counts toward that site, or holds nothing).
     """
     for site_data in site_results.values():
         site_data['report_adjustments'] = {}
@@ -189,26 +195,41 @@ def overlay_site_results(site_results, business_id, month, report_type=None, for
         return site_results
 
     site_ids = list(site_results.keys())
-    adjustments = ReportAdjustment.query.filter(
-        ReportAdjustment.business_id == business_id,
-        ReportAdjustment.processing_month == month,
-        ReportAdjustment.site_id.in_(site_ids),
-        ReportAdjustment.migrated_at.is_(None),
-    ).all()
-
     employee_keys = {
         site_id: {str(emp.id) for emp in site_data['employees']}
         for site_id, site_data in site_results.items()
     }
+    follow_employee = report_type == REPORT_SALARY
+    # Salary only: the one site each listed employee is listed at.
+    listed_at = {
+        str(emp.id): site_id
+        for site_id, site_data in site_results.items() for emp in site_data['employees']
+    } if follow_employee else {}
+    listed_ids = [
+        emp.id for site_data in site_results.values() for emp in site_data['employees']
+    ] if follow_employee else None
+
+    adjustments = ReportAdjustment.query.filter(
+        ReportAdjustment.business_id == business_id,
+        ReportAdjustment.processing_month == month,
+        _legacy_scope(ReportAdjustment, site_ids, listed_ids),
+        ReportAdjustment.migrated_at.is_(None),
+    ).order_by(ReportAdjustment.updated_at, ReportAdjustment.id).all()
 
     for adjustment in adjustments:
-        site_data = site_results.get(adjustment.site_id)
-        if site_data is None:
-            continue
         employee_key = str(adjustment.employee_id)
         day = adjustment.day_of_month
+        if follow_employee:
+            site_data = site_results[listed_at[employee_key]]
+            day_site = site_data.get('day_sites', {}).get(employee_key, {}).get(day)
+            if day_site not in (None, adjustment.site_id):
+                continue  # the day holds another site's data: not shown there either
+        else:
+            site_data = site_results.get(adjustment.site_id)
+        if site_data is None:
+            continue
         value = _adjustment_value(adjustment)
-        if employee_key not in employee_keys[adjustment.site_id]:
+        if not follow_employee and employee_key not in employee_keys[adjustment.site_id]:
             site_data['orphan_adjustments'].append({
                 'employee_id': employee_key, 'day': day, 'value': value,
             })
@@ -228,14 +249,17 @@ def overlay_site_results(site_results, business_id, month, report_type=None, for
             ReportNote.business_id == business_id,
             ReportNote.processing_month == month,
             ReportNote.report_type == report_type,
-            ReportNote.site_id.in_(site_ids),
+            _legacy_scope(ReportNote, site_ids, listed_ids),
             ReportNote.migrated_at.is_(None),
-        ).all()
+        ).order_by(ReportNote.updated_at, ReportNote.id).all()
         for note in notes:
-            site_data = site_results.get(note.site_id)
             employee_key = str(note.employee_id)
-            if site_data is None or employee_key not in employee_keys[note.site_id]:
-                continue
+            if follow_employee:
+                site_data = site_results[listed_at[employee_key]]
+            else:
+                site_data = site_results.get(note.site_id)
+                if site_data is None or employee_key not in employee_keys[note.site_id]:
+                    continue
             day = note.day_of_month
             site_data['report_notes'].setdefault(employee_key, {})[day] = note.text
             comments = site_data.setdefault('comment_matrix', {}).setdefault(employee_key, {})
@@ -244,20 +268,38 @@ def overlay_site_results(site_results, business_id, month, report_type=None, for
     return site_results
 
 
+def _legacy_scope(model, site_ids, employee_ids):
+    """Which legacy rows a report reads: those saved at its sites — or, for the
+    Salary report (``employee_ids`` given), those of the employees it lists."""
+    if employee_ids is None:
+        return model.site_id.in_(site_ids)
+    return model.employee_id.in_(list(employee_ids))
+
+
 def load_report_site_data(site_ids, processing_month, approved_only, include_inactive, business_id, report_type):
     """The hours matrix for ``site_ids`` as the given report shows it: the
     attendance data plus report notes and any legacy adjustments still waiting
     to be migrated. Raises if those cannot be loaded — a report must never go
     out silently missing saved changes."""
     month = datetime.strptime(processing_month, '%Y-%m-%d').date()
-    site_results = load_hours_matrix_for_sites(
+    site_results = _load_for_report(
+        report_type, site_ids, processing_month, approved_only, include_inactive, business_id,
+    )
+    return overlay_site_results(site_results, business_id, month, report_type)
+
+
+def _load_for_report(report_type, site_ids, processing_month, approved_only, include_inactive, business_id):
+    """The attendance data as ``report_type`` lays it out. The Summary report
+    splits an employee's days between the sites they worked at; the Salary
+    report lists each employee once, at one site, with the whole month."""
+    loader = load_salary_matrix_for_sites if report_type == REPORT_SALARY else load_hours_matrix_for_sites
+    return loader(
         site_ids=site_ids,
         processing_month=processing_month,
         approved_only=approved_only,
         include_inactive=include_inactive,
         business_id=business_id,
     )
-    return overlay_site_results(site_results, business_id, month, report_type)
 
 
 # --- preview payload --------------------------------------------------------
@@ -318,7 +360,12 @@ def build_report_payload(site, month, report_type, business_id, show_other_site_
         'has_other_site_days': has_other_site_days,
         'show_other_site_names': show_other_site_names,
         # Days counted at another site: not editable here until moved here.
-        'days_at_other_sites': days_at_other_sites(business_id, site, month, [emp.id for emp in employees]),
+        # The Salary report shows the whole month whatever the site, so none
+        # of its days is "elsewhere".
+        'days_at_other_sites': (
+            [] if report_type == REPORT_SALARY
+            else days_at_other_sites(business_id, site, month, [emp.id for emp in employees])
+        ),
         'adjustments': adjustments,
         # The note of a cell is the work card's day comment (plus any legacy
         # report note still waiting to be migrated, as the export shows it).
@@ -367,12 +414,19 @@ class _DayWriter:
     The card's approval is deliberately left alone (the review screen un-approves
     an edited card): the report prefers approved cards, so un-approving one here
     could make the report fall back to an older card's data right after a save.
+
+    ``keep_day_site`` is for the Salary report, whose rows hold the employee's
+    whole month whichever site each day was worked at: a day that holds another
+    site's data is written in place and stays at that site (collected in
+    ``other_site_ids``) instead of being refused.
     """
 
-    def __init__(self, business_id, site, month, employee_ids):
+    def __init__(self, business_id, site, month, employee_ids, keep_day_site=False):
         self.business_id = business_id
         self.site = site
         self.month = month
+        self.keep_day_site = keep_day_site
+        self.other_site_ids = set()
         self.cards = {}
         self.created_cards = []
         cards = []
@@ -391,11 +445,10 @@ class _DayWriter:
         another site's data."""
         card = self.cards.get(employee_id)
         entry = None
+        stays_at_other_site = False
         if card is not None:
             entry = WorkCardDayEntry.query.filter_by(work_card_id=card.id, day_of_month=day).first()
-            if entry is not None and day_entry_has_data(entry):
-                if (entry.attributed_site_id or card.site_id) != self.site.id:
-                    raise DayWriteBlocked(OTHER_SITE_DAY_MESSAGE)
+            stays_at_other_site = self._at_other_site(card, entry)
 
         has_value = value['status'] is not None or value['hours'] is not None
         if entry is None and not has_value:
@@ -430,13 +483,27 @@ class _DayWriter:
         entry.is_valid = True
         entry.validation_errors = None
         entry.updated_by_user_id = user_id
-        # NULL means "the card's own site"; only a genuine cross-site day is stored.
-        entry.attributed_site_id = None if card.site_id == self.site.id else self.site.id
+        if not stays_at_other_site:
+            # NULL means "the card's own site"; only a genuine cross-site day is stored.
+            entry.attributed_site_id = None if card.site_id == self.site.id else self.site.id
         if has_value and card.review_status == 'APPROVED':
             # Keep the approved card's protected range covering every day it holds.
             card.approved_through_day = max(card.approved_through_day or 0, day)
         db.session.flush()
         return card
+
+    def _at_other_site(self, card, entry):
+        """Whether the day holds another site's data. Raises DayWriteBlocked
+        then, unless this writer keeps such a day where it is."""
+        if entry is None or not day_entry_has_data(entry):
+            return False
+        effective_site = entry.attributed_site_id or card.site_id
+        if effective_site == self.site.id:
+            return False
+        if not self.keep_day_site:
+            raise DayWriteBlocked(OTHER_SITE_DAY_MESSAGE)
+        self.other_site_ids.add(effective_site)
+        return True
 
 
 # --- days counted at another site ---------------------------------------------
@@ -617,7 +684,7 @@ def _card_created(card):
     return card.created_at.timestamp() if card.created_at else 0
 
 
-def approve_employee_month(*, business_id, site, month, base_revision, employee_id, user_id):
+def approve_employee_month(*, business_id, site, month, base_revision, employee_id, user_id, report_type=None):
     """Approve an employee's month from the report, exactly as the report shows it.
 
     The report shows one card per employee (approved first, then the newest;
@@ -645,7 +712,7 @@ def approve_employee_month(*, business_id, site, month, base_revision, employee_
         apply_pending_adjustments(business_id, site, month)
 
         employee_key = str(employee_id)
-        employees = {str(emp.id): emp for emp in _load_source(business_id, site, month)['employees']}
+        employees = {str(emp.id): emp for emp in _load_source(business_id, site, month, report_type)['employees']}
         if employee_key not in employees:
             raise ReportValidationError([{'employee_id': employee_key, 'message': 'העובד אינו מופיע בדוח זה'}])
         employee = employees[employee_key]
@@ -750,9 +817,7 @@ def _write_comment(writer, employee_id, day, text, user_id):
         # they submitted one on the missing-cards view.
         raise DayWriteBlocked(NOTE_WITHOUT_CARD_MESSAGE)
     entry = WorkCardDayEntry.query.filter_by(work_card_id=card.id, day_of_month=day).first()
-    if entry is not None and day_entry_has_data(entry):
-        if (entry.attributed_site_id or card.site_id) != writer.site.id:
-            raise DayWriteBlocked(OTHER_SITE_DAY_MESSAGE)
+    writer._at_other_site(card, entry)
     if entry is None:
         if not text:
             return card
@@ -767,10 +832,11 @@ def _write_comment(writer, employee_id, day, text, user_id):
     return card
 
 
-def _load_source(business_id, site, month):
-    """Attendance data for the site-month with every employee any report shows."""
-    return load_hours_matrix_for_sites(
-        site_ids=[site.id], processing_month=month.strftime('%Y-%m-%d'),
+def _load_source(business_id, site, month, report_type=None):
+    """Attendance data for the site-month with every employee any report shows
+    (``report_type``: with every employee that report shows)."""
+    return _load_for_report(
+        report_type, [site.id], month.strftime('%Y-%m-%d'),
         approved_only=False, include_inactive=True, business_id=business_id,
     )[site.id]
 
@@ -979,23 +1045,26 @@ def save_report_changes(*, business_id, site, month, report_type, base_revision,
         changed = any(item['outcome'] in ('applied', 'already_matches') for item in migrated)
 
         options = REPORT_LOAD_OPTIONS[report_type]
-        site_data = load_hours_matrix_for_sites(
-            site_ids=[site.id],
-            processing_month=month.strftime('%Y-%m-%d'),
-            approved_only=options['approved_only'],
-            include_inactive=options['include_inactive'],
-            business_id=business_id,
+        site_data = _load_for_report(
+            report_type, [site.id], month.strftime('%Y-%m-%d'),
+            options['approved_only'], options['include_inactive'], business_id,
         )[site.id]
         employees = {str(emp.id): emp for emp in site_data['employees']}
         days_in_month = calendar.monthrange(month.year, month.month)[1]
         # Legacy adjustments that could not be migrated still overlay the report.
+        legacy_scope = [emp.id for emp in employees.values()] if report_type == REPORT_SALARY else None
+        day_sites = site_data.get('day_sites', {})
         leftover = {
             (str(adj.employee_id), adj.day_of_month): adj
             for adj in ReportAdjustment.query.filter(
-                ReportAdjustment.site_id == site.id,
+                ReportAdjustment.business_id == business_id,
+                _legacy_scope(ReportAdjustment, [site.id], legacy_scope),
                 ReportAdjustment.processing_month == month,
                 ReportAdjustment.migrated_at.is_(None),
-            ).all()
+            ).order_by(ReportAdjustment.updated_at, ReportAdjustment.id).all()
+            # As overlaid: not on a day that holds another site's data.
+            if legacy_scope is None
+            or day_sites.get(str(adj.employee_id), {}).get(adj.day_of_month) in (None, adj.site_id)
         }
 
         errors = []
@@ -1049,7 +1118,10 @@ def save_report_changes(*, business_id, site, month, report_type, base_revision,
             raise ReportValidationError(errors)
 
         month_label = month.strftime('%Y-%m')
-        writer = _DayWriter(business_id, site, month, [emp.id for emp in employees.values()])
+        writer = _DayWriter(
+            business_id, site, month, [emp.id for emp in employees.values()],
+            keep_day_site=report_type == REPORT_SALARY,
+        )
 
         for (employee_key, day), new_value in parsed_cells.items():
             employee = employees[employee_key]
@@ -1085,7 +1157,8 @@ def save_report_changes(*, business_id, site, month, report_type, base_revision,
         # replaces both with the text the user now sees.
         leftover_notes = {}
         for note in ReportNote.query.filter(
-            ReportNote.site_id == site.id, ReportNote.processing_month == month,
+            ReportNote.business_id == business_id,
+            _legacy_scope(ReportNote, [site.id], legacy_scope), ReportNote.processing_month == month,
             ReportNote.migrated_at.is_(None),
         ).all():
             leftover_notes.setdefault((str(note.employee_id), note.day_of_month), []).append(note)
@@ -1118,6 +1191,13 @@ def save_report_changes(*, business_id, site, month, report_type, base_revision,
         if changed:
             revision.revision += 1
             revision.updated_by_user_id = user_id
+            # A Salary edit of a day worked at another site changed that site's
+            # reports too: an editor open on one of them must not save over
+            # what it no longer shows.
+            for other_site_id in sorted(writer.other_site_ids - {site.id}, key=str):
+                other = _lock_revision(business_id, other_site_id, month)
+                other.revision += 1
+                other.updated_by_user_id = user_id
         result = {'revision': revision.revision, 'created_manual_cards': len(writer.created_cards)}
         db.session.commit()
         return result
