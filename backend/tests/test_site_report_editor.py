@@ -742,6 +742,87 @@ class SiteReportEditorTests(unittest.TestCase):
         self.assertEqual(sheet['C18'].value, 9)                 # day 16, here
         self.assertEqual(sheet['C4'].value, 'עבד באתר אחר')     # day 2, still at the old site
 
+    def test_employee_moved_away_still_appears_in_the_old_sites_report(self):
+        """The mirror of the case above, seen from the old site: Bob's card is
+        filed there and none of its days names a site, so they are the old
+        site's hours. Moving Bob elsewhere must not drop him from its report."""
+        old = Site(business_id=self.business_id, site_name='Old Site', is_active=True)
+        db.session.add(old)
+        db.session.flush()
+        card = WorkCard(business_id=self.business_id, site_id=old.id, employee_id=self.bob.id,
+                        processing_month=date(2026, 2, 1), source='WHATSAPP', review_status='APPROVED')
+        db.session.add(card)
+        db.session.flush()
+        db.session.add_all([
+            WorkCardDayEntry(work_card_id=card.id, day_of_month=day, total_hours=9, source='EXTRACTED', is_valid=True)
+            for day in (2, 3, 16, 17)
+        ])
+        db.session.commit()
+        old_id = old.id
+        old_url = f'/api/sites/{old_id}/reports/summary'
+
+        def old_preview():
+            response = self.client.get(f'{old_url}?processing_month={MONTH}', headers=self.headers)
+            self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+            return response.get_json()['data']
+
+        payload = old_preview()
+        self.assertEqual(payload['employee_count'], 1)
+        self.assertEqual(payload['days_at_other_sites'], [])
+        cell = self._cell(payload, 4, 2)   # Bob = column B, day 2 = row 4
+        self.assertEqual((cell['value'], cell['kind'], cell['employee_id']), (9.0, 'input', self.bob_id))
+        self.assertEqual(self._cell(payload, 31, 2)['value'], 36.0)
+
+        old_sheet = self._sheet(f'/api/sites/{old_id}/summary/export?processing_month={MONTH}')
+        self.assertEqual([old_sheet[f'B{day + 2}'].value for day in (2, 3, 16, 17)], [9, 9, 9, 9])
+        salary = self._sheet(f'/api/sites/{old_id}/salary-template/export?processing_month={MONTH}')
+        self.assertIn(self.bob.passport_id, [c.value for row in salary.iter_rows() for c in row])
+
+        matrix = self.client.get(f'/api/sites/{old_id}/matrix?processing_month={MONTH}', headers=self.headers)
+        self.assertEqual(matrix.status_code, 200)
+        self.assertEqual(matrix.get_json()['data']['matrix'][self.bob_id], {'2': 9.0, '3': 9.0, '16': 9.0, '17': 9.0})
+
+        # The old site's report edits the card that is filed there.
+        saved = self.client.put(old_url, headers=self.headers, json={
+            'processing_month': MONTH, 'base_revision': 0,
+            'cells': [{'employee_id': self.bob_id, 'day': 4, 'value': 7}], 'notes': [],
+        })
+        self.assertEqual(saved.status_code, 200, saved.get_data(as_text=True))
+        entry = self._entry(4, card)
+        self.assertEqual((float(entry.total_hours), entry.attributed_site_id), (7, None))
+
+        # His home site's report still marks those days as worked elsewhere.
+        home = self._summary_sheet()
+        self.assertEqual([home[f'C{day + 2}'].value for day in (2, 4, 16)], ['עבד באתר אחר'] * 3)
+
+    def test_a_card_filed_at_a_site_adds_no_column_when_its_days_are_elsewhere(self):
+        """Only days that land at the site bring an employee into its report: not
+        a card whose days all name another site or are blank, nor a card that is
+        not the one the report reads."""
+        old = Site(business_id=self.business_id, site_name='Old Site', is_active=True)
+        db.session.add(old)
+        db.session.flush()
+        moved_card = WorkCard(business_id=self.business_id, site_id=old.id, employee_id=self.bob.id,
+                              processing_month=date(2026, 2, 1), source='WHATSAPP', review_status='APPROVED')
+        # Alice's report card is the approved one at the home site; this one is outranked.
+        stale_card = WorkCard(business_id=self.business_id, site_id=old.id, employee_id=self.alice.id,
+                              processing_month=date(2026, 2, 1), source='WHATSAPP', review_status='NEEDS_REVIEW')
+        db.session.add_all([moved_card, stale_card])
+        db.session.flush()
+        db.session.add_all([
+            WorkCardDayEntry(work_card_id=moved_card.id, day_of_month=2, total_hours=9, source='MANUAL',
+                             is_valid=True, attributed_site_id=self.site_id),
+            WorkCardDayEntry(work_card_id=moved_card.id, day_of_month=3, source='EXTRACTED', is_valid=True),
+            WorkCardDayEntry(work_card_id=stale_card.id, day_of_month=5, total_hours=9, source='EXTRACTED',
+                             is_valid=True),
+        ])
+        db.session.commit()
+
+        response = self.client.get(f'/api/sites/{old.id}/reports/summary?processing_month={MONTH}',
+                                   headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        self.assertEqual(response.get_json()['data']['employee_count'], 0)
+
     # --- approving from the report ---
 
     def _approve(self, employee_id, revision):

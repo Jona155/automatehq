@@ -16,7 +16,7 @@ from openpyxl import load_workbook
 from openpyxl.comments import Comment
 from openpyxl.styles import PatternFill
 from openpyxl.utils import get_column_letter
-from sqlalchemy import case, func
+from sqlalchemy import case, func, or_
 
 from ...extensions import db
 from ...models.sites import Employee, Site
@@ -593,18 +593,25 @@ def load_hours_matrix_for_sites(site_ids, processing_month, approved_only, inclu
         employee_query = employee_query.filter(Employee.is_active.is_(True))
     home_employees = employee_query.all()
 
-    # Visiting employees: managed elsewhere (their card belongs to another site)
-    # but with day entries attributed to a target site this month. Their hours
-    # must surface here even though no card of theirs belongs to this site.
+    # Visiting employees: not homed at a target site, but with this month's hours
+    # that may belong to one. A day belongs to its explicitly chosen site, else to
+    # the site its card is filed under. So candidates are employees with a card
+    # filed under a target site (e.g. moved to another site after the card was
+    # uploaded; the card's days stay with the site they were worked at) or with a
+    # day explicitly attributed to one. A candidate only becomes a column below
+    # if a day of their managing card actually lands at the site.
     visiting_employee_ids = {
         row[0]
         for row in db.session.query(WorkCard.employee_id)
-        .join(WorkCardDayEntry, WorkCardDayEntry.work_card_id == WorkCard.id)
+        .outerjoin(WorkCardDayEntry, WorkCardDayEntry.work_card_id == WorkCard.id)
         .filter(
             WorkCard.business_id == business_id,
             WorkCard.processing_month == month,
             WorkCard.employee_id.isnot(None),
-            WorkCardDayEntry.attributed_site_id.in_(unique_site_ids),
+            or_(
+                WorkCard.site_id.in_(unique_site_ids),
+                WorkCardDayEntry.attributed_site_id.in_(unique_site_ids),
+            ),
         )
         .distinct()
     }
@@ -729,8 +736,11 @@ def load_hours_matrix_for_sites(site_ids, processing_month, approved_only, inclu
             continue
 
         site_data = site_results[effective_site]
-        # Surface a visiting employee as a column the first time a day lands here.
-        if employee_id not in added_columns[effective_site] and employee_id in employees_by_id:
+        # Surface a visiting employee as a column the first time a day with
+        # something to show (hours, a status or a note) lands here; a blank day
+        # alone would only add an empty column.
+        has_data = bool(entry.day_status) or entry.total_hours is not None or bool(entry.comment)
+        if has_data and employee_id not in added_columns[effective_site] and employee_id in employees_by_id:
             site_data['employees'].append(employees_by_id[employee_id])
             added_columns[effective_site].add(employee_id)
         site_data['status_map'][employee_id_str] = review_status
