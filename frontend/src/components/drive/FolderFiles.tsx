@@ -32,10 +32,12 @@ interface FolderFilesProps {
   files: DriveFile[];
   onChange: (files: DriveFile[]) => void;
   onNotice: (message: string, type: 'success' | 'error' | 'info') => void;
+  /** View-only: list and download, no upload. */
+  readOnly?: boolean;
 }
 
 /** Files added to a site's month folder (Excel, PDF…): upload, download, delete. */
-export default function FolderFiles({ siteId, month, files, onChange, onNotice }: FolderFilesProps) {
+export default function FolderFiles({ siteId, month, files, onChange, onNotice, readOnly = false }: FolderFilesProps) {
   const [uploading, setUploading] = useState(0);
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -82,37 +84,41 @@ export default function FolderFiles({ siteId, month, files, onChange, onNotice }
   return (
     <section
       data-testid="folder-files"
-      onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-      onDragLeave={() => setDragging(false)}
-      onDrop={(e) => { e.preventDefault(); setDragging(false); void upload(e.dataTransfer.files); }}
+      onDragOver={readOnly ? undefined : (e) => { e.preventDefault(); setDragging(true); }}
+      onDragLeave={readOnly ? undefined : () => setDragging(false)}
+      onDrop={readOnly ? undefined : (e) => { e.preventDefault(); setDragging(false); void upload(e.dataTransfer.files); }}
       className={`rounded-xl border bg-white dark:bg-slate-800 ${dragging ? 'border-primary border-dashed bg-primary/5' : 'border-slate-200 dark:border-slate-700'}`}
     >
       <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-100 dark:border-slate-700">
         <span className="material-symbols-outlined text-[18px] text-slate-400">attach_file</span>
         <span className="text-sm font-semibold flex-1">קבצים</span>
-        <span className="text-xs text-slate-400 hidden sm:inline">אפשר לגרור קבצים לכאן</span>
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          accept={ACCEPT}
-          className="hidden"
-          data-testid="folder-file-input"
-          onChange={(e) => { if (e.target.files) void upload(e.target.files); e.target.value = ''; }}
-        />
-        <button
-          type="button"
-          onClick={() => inputRef.current?.click()}
-          disabled={uploading > 0}
-          className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-primary text-white text-xs font-semibold disabled:opacity-60"
-        >
-          <span className={`material-symbols-outlined text-[16px] ${uploading ? 'animate-spin' : ''}`}>{uploading ? 'progress_activity' : 'upload'}</span>
-          {uploading ? `מעלה (${uploading})…` : 'העלאת קובץ'}
-        </button>
+        {!readOnly && (
+          <>
+            <span className="text-xs text-slate-400 hidden sm:inline">אפשר לגרור קבצים לכאן</span>
+            <input
+              ref={inputRef}
+              type="file"
+              multiple
+              accept={ACCEPT}
+              className="hidden"
+              data-testid="folder-file-input"
+              onChange={(e) => { if (e.target.files) void upload(e.target.files); e.target.value = ''; }}
+            />
+            <button
+              type="button"
+              onClick={() => inputRef.current?.click()}
+              disabled={uploading > 0}
+              className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-primary text-white text-xs font-semibold disabled:opacity-60"
+            >
+              <span className={`material-symbols-outlined text-[16px] ${uploading ? 'animate-spin' : ''}`}>{uploading ? 'progress_activity' : 'upload'}</span>
+              {uploading ? `מעלה (${uploading})…` : 'העלאת קובץ'}
+            </button>
+          </>
+        )}
       </div>
       {files.length === 0 && (
         <p className="px-3 py-4 text-sm text-slate-400">
-          אין קבצים. אפשר להוסיף כאן קבצי Excel, PDF ומסמכים נוספים לאתר בחודש זה.
+          {readOnly ? 'אין קבצים לאתר בחודש זה.' : 'אין קבצים. אפשר להוסיף כאן קבצי Excel, PDF ומסמכים נוספים לאתר בחודש זה.'}
         </p>
       )}
       {files.length > 0 && (

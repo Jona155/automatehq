@@ -192,8 +192,9 @@ function SiteMonths({ data, onOpen }: { data: DriveSiteMonths; onOpen: (month: s
   );
 }
 
-function SiteMonthFolder({ data, onFiles, onOpenEmployee, onNotice }: {
+function SiteMonthFolder({ data, onFiles, onOpenEmployee, onNotice, readOnly }: {
   data: DriveSiteMonth;
+  readOnly: boolean;
   onFiles: (files: DriveSiteMonth['files']) => void;
   onOpenEmployee: (employeeKey: string) => void;
   onNotice: Notice;
@@ -249,7 +250,7 @@ function SiteMonthFolder({ data, onFiles, onOpenEmployee, onNotice }: {
           )}
       </section>
 
-      <FolderFiles siteId={data.site.id} month={data.month} files={data.files} onChange={onFiles} onNotice={onNotice} />
+      <FolderFiles siteId={data.site.id} month={data.month} files={data.files} onChange={onFiles} onNotice={onNotice} readOnly={readOnly} />
     </div>
   );
 }
@@ -297,7 +298,7 @@ function EmployeeMonths({ data, onOpen }: { data: DriveEmployeeMonths; onOpen: (
 export default function DrivePage() {
   const [params, setParams] = useSearchParams();
   const { showToast, ToastContainer } = useToast();
-  const { can_see_reports: canSeeReports } = useDrive();
+  const { can_see_reports: canSeeReports, can_edit: canEdit } = useDrive();
 
   const mode: Mode = params.get('by') === 'employees' ? 'employees' : 'sites';
   const search = params.get('q') ?? '';
@@ -393,6 +394,7 @@ export default function DrivePage() {
           onFiles={(files) => siteMonth.setData({ ...siteMonth.data!, files })}
           onOpenEmployee={(key) => go({ emp: key })}
           onNotice={showToast}
+          readOnly={!canEdit}
         />
       )
       : failed(siteMonth.error);
@@ -418,7 +420,9 @@ export default function DrivePage() {
         <div className="me-2">
           <h1 className="text-lg font-bold leading-6 text-slate-900 dark:text-white">Drive</h1>
           <p className="text-xs text-slate-500">
-            {canSeeReports ? 'כל כרטיסי העבודה, הדוחות והקבצים של הארגון' : 'כרטיסי העבודה והקבצים של האתרים שלך'}
+            {canSeeReports
+              ? 'כל כרטיסי העבודה, הדוחות והקבצים של הארגון'
+              : canEdit ? 'כרטיסי העבודה והקבצים של האתרים שלך' : 'כרטיסי העבודה והקבצים של הארגון · צפייה בלבד'}
           </p>
         </div>
         <div role="tablist" aria-label="תצוגה" className="inline-flex h-10 items-center rounded-xl border border-slate-200 dark:border-slate-700 p-1 bg-slate-50 dark:bg-slate-900">

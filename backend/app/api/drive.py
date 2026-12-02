@@ -10,6 +10,8 @@ Who sees what:
   * FIELD_MANAGER — only their own sites (``Site.field_manager_id``), and the
     employees and cards of those sites; no reports (they are admin-only
     everywhere else too).
+  * OPERATOR_MANAGER — every site, view only: browse and download cards,
+    files and ZIPs, but no uploads or deletes, and no reports.
 """
 import logging
 from functools import wraps
@@ -26,11 +28,16 @@ logger = logging.getLogger(__name__)
 
 drive_bp = Blueprint('drive', __name__, url_prefix='/api/drive')
 
-DRIVE_ROLES = ('ADMIN', 'ACCOUNTANT', 'FIELD_MANAGER')
+DRIVE_ROLES = ('ADMIN', 'ACCOUNTANT', 'FIELD_MANAGER', 'OPERATOR_MANAGER')
+NO_REPORT_ROLES = ('FIELD_MANAGER', 'OPERATOR_MANAGER')
+READ_ONLY_ROLES = ('OPERATOR_MANAGER',)
 
 
 def _scope():
-    """What the caller may see; a field manager is limited to their own sites."""
+    """What the caller may see; a field manager is limited to their own sites,
+    an operator manager may only look."""
+    if g.current_user.role == 'OPERATOR_MANAGER':
+        return drive.Scope(reports=False, can_edit=False)
     if g.current_user.role == 'FIELD_MANAGER':
         site_ids = [
             row[0] for row in Site.query.with_entities(Site.id).filter(
@@ -64,11 +71,13 @@ def _route(rule, methods=('GET',)):
 @drive_bp.route('/status', methods=['GET'])
 @token_required
 def status():
-    enabled = drive.is_enabled()
+    role = g.current_user.role
+    can_view = drive.is_enabled() and role in DRIVE_ROLES
     return api_response(data={
-        'enabled': enabled,
-        'can_view': enabled and g.current_user.role in DRIVE_ROLES,
-        'can_see_reports': enabled and g.current_user.role in DRIVE_ROLES and g.current_user.role != 'FIELD_MANAGER',
+        'enabled': drive.is_enabled(),
+        'can_view': can_view,
+        'can_see_reports': can_view and role not in NO_REPORT_ROLES,
+        'can_edit': can_view and role not in READ_ONLY_ROLES,
     })
 
 
@@ -117,7 +126,7 @@ def upload_file(site_id, month):
     )
     return api_response(
         status_code=201, message='הקובץ נוסף לתיקייה',
-        data=drive.list_files(g.business_id, site_id, parsed, g.current_user),
+        data=drive.list_files(g.business_id, site_id, parsed, g.current_user, _scope()),
     )
 
 
