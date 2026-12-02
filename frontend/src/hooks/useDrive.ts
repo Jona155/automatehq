@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { getDriveStatus, type DriveStatus } from '../api/drive';
 import { useAuth } from '../context/AuthContext';
 
-const OFF: DriveStatus = { enabled: false, can_view: false, can_see_reports: false };
+const OFF: DriveStatus = { enabled: false, can_view: false, can_see_reports: false, can_edit: false };
 let cached: { userId: string; status: DriveStatus } | null = null;
 
 /** Whether the drive is on and the current user may open it (false until the server answers). */

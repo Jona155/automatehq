@@ -49,12 +49,13 @@ class DriveTests(unittest.TestCase):
         self.accountant = user('ACCOUNTANT', 'Drive Accountant')
         self.field_manager = user('FIELD_MANAGER', 'Drive Field')
         self.operator = user('OPERATOR_MANAGER', 'Drive Operator')
+        self.app_manager = user('APPLICATION_MANAGER', 'Drive App Manager')
         self.site = Site(business_id=self.business.id, site_name=f'North {suffix}', is_active=True, hourly_tariff=50)
         self.site_b = Site(business_id=self.business.id, site_name=f'South {suffix}', is_active=True)
         self.empty_site = Site(business_id=self.business.id, site_name=f'Empty {suffix}', is_active=True)
         self.old_site = Site(business_id=self.business.id, site_name=f'Closed {suffix}', is_active=False)
         self.foreign_site = Site(business_id=self.other_business.id, site_name=f'Foreign {suffix}', is_active=True)
-        db.session.add_all([self.admin, self.accountant, self.field_manager, self.operator, self.site, self.site_b,
+        db.session.add_all([self.admin, self.accountant, self.field_manager, self.operator, self.app_manager, self.site, self.site_b,
                             self.empty_site, self.old_site, self.foreign_site])
         db.session.flush()
         self.site.field_manager_id = self.field_manager.id  # the field manager runs North only
@@ -98,6 +99,7 @@ class DriveTests(unittest.TestCase):
             'accountant': {'Authorization': f'Bearer {encode_auth_token(self.accountant.id)}'},
             'field': {'Authorization': f'Bearer {encode_auth_token(self.field_manager.id)}'},
             'operator': {'Authorization': f'Bearer {encode_auth_token(self.operator.id)}'},
+            'app_manager': {'Authorization': f'Bearer {encode_auth_token(self.app_manager.id)}'},
         }
 
     def tearDown(self):
@@ -135,8 +137,36 @@ class DriveTests(unittest.TestCase):
         self.assertEqual(self._get('/sites').status_code, 200)
 
     def test_other_roles_are_kept_out(self):
-        self.assertEqual(self._get('/sites', 'operator').status_code, 403)
-        self.assertFalse(self._data('/status', 'operator')['can_view'])
+        self.assertEqual(self._get('/sites', 'app_manager').status_code, 403)
+        self.assertFalse(self._data('/status', 'app_manager')['can_view'])
+
+    # --- operator manager: every site, view only, no reports ---
+
+    def test_operator_manager_views_every_site_read_only(self):
+        status = self._data('/status', 'operator')
+        self.assertTrue(status['can_view'])
+        self.assertFalse(status['can_edit'])
+        self.assertFalse(status['can_see_reports'])
+        self.assertTrue(self._data('/status', 'admin')['can_edit'])
+        names = {s['name'] for s in self._data('/sites', 'operator')}
+        self.assertIn(self.site.site_name, names)
+        self.assertIn(self.site_b.site_name, names)
+        self.assertEqual(self._get(f'/cards/{self.alice_mar_b.id}/file', 'operator').data, PNG)
+        self.assertEqual(self._get(f'/sites/{self.site.id}/months/2026-02/reports/summary', 'operator').status_code, 403)
+
+        admin_file = self._upload('admin').get_json()['data'][0]
+        folder = self._data(f'/sites/{self.site.id}/months/2026-02', 'operator')
+        self.assertEqual(folder['reports'], [])
+        self.assertFalse(folder['files'][0]['can_delete'])
+        self.assertEqual(self._get(f"/files/{admin_file['id']}/download", 'operator').data, b'xlsx-bytes')
+        names = zipfile.ZipFile(BytesIO(self._get(f'/sites/{self.site.id}/months/2026-02/zip', 'operator').data)).namelist()
+        self.assertFalse(any('/reports/' in n for n in names), names)
+
+        self.assertEqual(self._upload('operator').status_code, 403)
+        self.assertEqual(
+            self.client.delete(f"/api/drive/files/{admin_file['id']}", headers=self.headers['operator']).status_code, 403,
+        )
+        self.assertEqual(DriveFile.query.filter_by(business_id=self.business_id).count(), 1)
 
     # --- field manager: own sites only, no reports ---
 

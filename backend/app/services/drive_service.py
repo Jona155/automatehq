@@ -45,11 +45,13 @@ def is_enabled():
 
 class Scope:
     """What a user may see in the drive: ``site_ids`` None means every site of
-    the business; ``reports`` False hides the Summary/Salary reports."""
+    the business; ``reports`` False hides the Summary/Salary reports;
+    ``can_edit`` False makes the drive view-only (no uploads or deletes)."""
 
-    def __init__(self, site_ids=None, reports=True):
+    def __init__(self, site_ids=None, reports=True, can_edit=True):
         self.site_ids = None if site_ids is None else set(site_ids)
         self.reports = reports
+        self.can_edit = can_edit
 
     def allows(self, site_id):
         return self.site_ids is None or site_id in self.site_ids
@@ -305,7 +307,7 @@ def site_month(business_id, site_id, month, current_user, scope=FULL):
         'month': month_key(month),
         'reports': [{'type': t, 'title': REPORT_TITLES[t]} for t in REPORT_TYPES] if scope.reports else [],
         'employees': sorted(groups.values(), key=lambda g: (g['employee_id'] is None, g['full_name'] or '')),
-        'files': list_files(business_id, site.id, month, current_user),
+        'files': list_files(business_id, site.id, month, current_user, scope),
     }
 
 
@@ -399,19 +401,19 @@ def build_report(business_id, site_id, month, report_type, scope=FULL):
 
 # --- files in a site's month folder ------------------------------------------------
 
-def _file_dict(item, names, current_user):
+def _file_dict(item, names, current_user, scope=FULL):
     return {
         'id': str(item.id),
         'file_name': item.file_name,
         'content_type': item.content_type,
         'size_bytes': item.size_bytes,
         'uploaded_by': names.get(item.uploaded_by_user_id),
-        'can_delete': item.uploaded_by_user_id == current_user.id or current_user.role == 'ADMIN',
+        'can_delete': scope.can_edit and (item.uploaded_by_user_id == current_user.id or current_user.role == 'ADMIN'),
         'created_at': _iso(item.created_at),
     }
 
 
-def list_files(business_id, site_id, month, current_user):
+def list_files(business_id, site_id, month, current_user, scope=FULL):
     items = (
         DriveFile.query
         .options(load_only(
@@ -423,10 +425,16 @@ def list_files(business_id, site_id, month, current_user):
         .all()
     )
     names = _user_names([i.uploaded_by_user_id for i in items])
-    return [_file_dict(i, names, current_user) for i in items]
+    return [_file_dict(i, names, current_user, scope) for i in items]
+
+
+def _require_edit(scope):
+    if not scope.can_edit:
+        raise DriveError('הרשאת צפייה בלבד: אין אפשרות לשנות את התיקייה', 403)
 
 
 def add_file(business_id, site_id, month, user, file_name, content_type, data, scope=FULL):
+    _require_edit(scope)
     site = _site_or_404(business_id, site_id, scope)
     name = (file_name or '').strip().replace('/', '_').replace('\\', '_')
     if not name:
@@ -456,6 +464,7 @@ def get_file(business_id, file_id, scope=FULL):
 
 
 def delete_file(business_id, file_id, user, scope=FULL):
+    _require_edit(scope)
     item = get_file(business_id, file_id, scope)
     if item.uploaded_by_user_id != user.id and user.role != 'ADMIN':
         raise DriveError('אפשר למחוק רק קבצים שהעלית', 403)

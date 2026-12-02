@@ -8,6 +8,8 @@ export interface DriveStatus {
   can_view: boolean;
   /** Field managers see their sites' cards and files, not the reports. */
   can_see_reports: boolean;
+  /** False for view-only users (operator managers): no uploads or deletes. */
+  can_edit: boolean;
 }
 
 export interface DriveSite {
