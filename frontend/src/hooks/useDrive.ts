@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react';
-import { getVaultStatus, type VaultStatus } from '../api/vault';
+import { getDriveStatus, type DriveStatus } from '../api/drive';
 import { useAuth } from '../context/AuthContext';
 
-const OFF: VaultStatus = { enabled: false, can_view: false };
-let cached: { userId: string; status: VaultStatus } | null = null;
+const OFF: DriveStatus = { enabled: false, can_view: false, can_see_reports: false };
+let cached: { userId: string; status: DriveStatus } | null = null;
 
-/** Whether the vault is on and the current user may open it (false until the server answers). */
-export function useVault(): VaultStatus {
+/** Whether the drive is on and the current user may open it (false until the server answers). */
+export function useDrive(): DriveStatus {
   const { user } = useAuth();
   const userId = user?.id ?? '';
-  const [status, setStatus] = useState<VaultStatus>(() => (cached && cached.userId === userId ? cached.status : OFF));
+  const [status, setStatus] = useState<DriveStatus>(() => (cached && cached.userId === userId ? cached.status : OFF));
 
   useEffect(() => {
     if (!userId) return;
@@ -18,7 +18,7 @@ export function useVault(): VaultStatus {
       return;
     }
     let cancelled = false;
-    getVaultStatus()
+    getDriveStatus()
       .then((value) => {
         cached = { userId, status: value };
         if (!cancelled) setStatus(value);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import FolderFiles from '../components/vault/FolderFiles';
+import FolderFiles from '../components/drive/FolderFiles';
 import {
   CardLightbox,
   CardThumb,
@@ -9,7 +9,7 @@ import {
   Grid,
   SectionTitle,
   monthTitle,
-} from '../components/vault/VaultParts';
+} from '../components/drive/DriveParts';
 import type { ReportType } from '../api/siteReports';
 import {
   downloadEmployeeMonthZip,
@@ -19,16 +19,17 @@ import {
   getEmployeeMonths,
   getSiteMonth,
   getSiteMonths,
-  getVaultEmployees,
-  getVaultSites,
-  vaultErrorMessage,
-  type VaultCard,
-  type VaultEmployee,
-  type VaultEmployeeMonths,
-  type VaultSite,
-  type VaultSiteMonth,
-  type VaultSiteMonths,
-} from '../api/vault';
+  getDriveEmployees,
+  getDriveSites,
+  driveErrorMessage,
+  type DriveCard,
+  type DriveEmployee,
+  type DriveEmployeeMonths,
+  type DriveSite,
+  type DriveSiteMonth,
+  type DriveSiteMonths,
+} from '../api/drive';
+import { useDrive } from '../hooks/useDrive';
 import { useToast } from '../hooks/useToast';
 import { downloadBlobFile } from '../utils/fileDownload';
 
@@ -47,7 +48,7 @@ function useLoad<T>(key: string | null, load: () => Promise<T>) {
     load()
       .then((data) => { if (!cancelled) setState({ key, data, error: null }); })
       .catch(async (err) => {
-        const message = await vaultErrorMessage(err, 'הטעינה נכשלה');
+        const message = await driveErrorMessage(err, 'הטעינה נכשלה');
         if (!cancelled) setState({ key, data: null, error: message });
       });
     return () => { cancelled = true; };
@@ -89,7 +90,7 @@ function useDownload(onNotice: Notice) {
     try {
       downloadBlobFile(await fetchBlob(), fileName);
     } catch (err) {
-      onNotice(await vaultErrorMessage(err, 'ההורדה נכשלה'), 'error');
+      onNotice(await driveErrorMessage(err, 'ההורדה נכשלה'), 'error');
     } finally {
       setBusy(null);
     }
@@ -99,8 +100,8 @@ function useDownload(onNotice: Notice) {
 
 // --- top level ---------------------------------------------------------------------------
 
-function SitesRoot({ search, onOpen }: { search: string; onOpen: (site: VaultSite) => void }) {
-  const { data, error } = useLoad('sites', getVaultSites);
+function SitesRoot({ search, onOpen }: { search: string; onOpen: (site: DriveSite) => void }) {
+  const { data, error } = useLoad('sites', getDriveSites);
   const shown = useMemo(() => {
     const term = search.trim().toLowerCase();
     return (data ?? []).filter((s) => !term || `${s.name} ${s.code ?? ''} ${s.contractor_name ?? ''}`.toLowerCase().includes(term));
@@ -113,7 +114,7 @@ function SitesRoot({ search, onOpen }: { search: string; onOpen: (site: VaultSit
       {shown.map((site) => (
         <FolderTile
           key={site.id}
-          testId="vault-site"
+          testId="drive-site"
           title={site.name}
           muted={site.month_count === 0}
           subtitle={site.month_count === 0
@@ -127,13 +128,13 @@ function SitesRoot({ search, onOpen }: { search: string; onOpen: (site: VaultSit
   );
 }
 
-function EmployeesRoot({ search, onOpen }: { search: string; onOpen: (employee: VaultEmployee) => void }) {
+function EmployeesRoot({ search, onOpen }: { search: string; onOpen: (employee: DriveEmployee) => void }) {
   const [query, setQuery] = useState(search);
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search.trim()), 300);
     return () => window.clearTimeout(timer);
   }, [search]);
-  const { data, error } = useLoad(`employees:${query}`, () => getVaultEmployees(query));
+  const { data, error } = useLoad(`employees:${query}`, () => getDriveEmployees(query));
   if (error) return <EmptyState icon="error" text={error} />;
   if (!data) return <Loading />;
   if (data.employees.length === 0) {
@@ -148,7 +149,7 @@ function EmployeesRoot({ search, onOpen }: { search: string; onOpen: (employee: 
         {data.employees.map((employee) => (
           <FolderTile
             key={employee.id}
-            testId="vault-employee"
+            testId="drive-employee"
             icon="folder_shared"
             accent="text-sky-400"
             title={employee.full_name}
@@ -170,14 +171,14 @@ function EmployeesRoot({ search, onOpen }: { search: string; onOpen: (employee: 
 
 // --- by site ----------------------------------------------------------------------------
 
-function SiteMonths({ data, onOpen }: { data: VaultSiteMonths; onOpen: (month: string) => void }) {
+function SiteMonths({ data, onOpen }: { data: DriveSiteMonths; onOpen: (month: string) => void }) {
   if (data.months.length === 0) return <EmptyState icon="folder_off" text="עדיין לא הועלו חומרים לאתר" />;
   return (
     <Grid>
       {data.months.map((m) => (
         <FolderTile
           key={m.month}
-          testId="vault-month"
+          testId="drive-month"
           title={monthTitle(m.month)}
           subtitle={[
             m.cards ? `${m.cards} כרטיסים` : null,
@@ -192,8 +193,8 @@ function SiteMonths({ data, onOpen }: { data: VaultSiteMonths; onOpen: (month: s
 }
 
 function SiteMonthFolder({ data, onFiles, onOpenEmployee, onNotice }: {
-  data: VaultSiteMonth;
-  onFiles: (files: VaultSiteMonth['files']) => void;
+  data: DriveSiteMonth;
+  onFiles: (files: DriveSiteMonth['files']) => void;
   onOpenEmployee: (employeeKey: string) => void;
   onNotice: Notice;
 }) {
@@ -202,6 +203,7 @@ function SiteMonthFolder({ data, onFiles, onOpenEmployee, onNotice }: {
     run(type, () => downloadSiteReport(data.site.id, data.month, type), `${title} - ${data.site.name} - ${data.month}.xlsx`);
   return (
     <div className="space-y-6">
+      {data.reports.length > 0 && (
       <section>
         <SectionTitle icon="table_view">דוחות</SectionTitle>
         <Grid>
@@ -212,7 +214,7 @@ function SiteMonthFolder({ data, onFiles, onOpenEmployee, onNotice }: {
               <div className="text-xs text-slate-500">מעודכן לרגע ההורדה</div>
               <button
                 type="button"
-                data-testid={`vault-report-${report.type}`}
+                data-testid={`drive-report-${report.type}`}
                 onClick={() => { void download(report.type, report.title); }}
                 disabled={busy !== null}
                 className="mt-2 w-full h-7 rounded-md bg-primary/10 text-primary text-xs font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-50"
@@ -224,6 +226,7 @@ function SiteMonthFolder({ data, onFiles, onOpenEmployee, onNotice }: {
           ))}
         </Grid>
       </section>
+      )}
 
       <section>
         <SectionTitle icon="photo_library">כרטיסי עבודה</SectionTitle>
@@ -234,7 +237,7 @@ function SiteMonthFolder({ data, onFiles, onOpenEmployee, onNotice }: {
               {data.employees.map((group) => (
                 <FolderTile
                   key={group.employee_id ?? 'unassigned'}
-                  testId="vault-site-employee"
+                  testId="drive-site-employee"
                   icon="folder_shared"
                   accent="text-sky-400"
                   title={group.full_name ?? 'לא משויכים'}
@@ -251,7 +254,7 @@ function SiteMonthFolder({ data, onFiles, onOpenEmployee, onNotice }: {
   );
 }
 
-function CardsGrid({ cards, title, showSite }: { cards: VaultCard[]; title: string; showSite?: boolean }) {
+function CardsGrid({ cards, title, showSite }: { cards: DriveCard[]; title: string; showSite?: boolean }) {
   const [open, setOpen] = useState<number | null>(null);
   if (cards.length === 0) return <EmptyState icon="image_not_supported" text="התיקייה ריקה" />;
   return (
@@ -268,14 +271,14 @@ function CardsGrid({ cards, title, showSite }: { cards: VaultCard[]; title: stri
 
 // --- by employee ------------------------------------------------------------------------
 
-function EmployeeMonths({ data, onOpen }: { data: VaultEmployeeMonths; onOpen: (month: string) => void }) {
+function EmployeeMonths({ data, onOpen }: { data: DriveEmployeeMonths; onOpen: (month: string) => void }) {
   if (data.months.length === 0) return <EmptyState icon="folder_off" text="אין לעובד כרטיסי עבודה" />;
   return (
     <Grid>
       {data.months.map((m) => (
         <FolderTile
           key={m.month}
-          testId="vault-month"
+          testId="drive-month"
           title={monthTitle(m.month)}
           subtitle={<>{plural(m.cards, 'כרטיס אחד', 'כרטיסים')}<span className="block truncate">{m.sites.join(', ')}</span></>}
           onOpen={() => onOpen(m.month)}
@@ -288,12 +291,13 @@ function EmployeeMonths({ data, onOpen }: { data: VaultEmployeeMonths; onOpen: (
 // --- page ----------------------------------------------------------------------------------
 
 /**
- * הכספת — the organization's drive: every work card, the live site reports and
+ * Drive — the organization's drive: every work card, the live site reports and
  * the files people add, browsed by site or by employee, then by month.
  */
-export default function VaultPage() {
+export default function DrivePage() {
   const [params, setParams] = useSearchParams();
   const { showToast, ToastContainer } = useToast();
+  const { can_see_reports: canSeeReports } = useDrive();
 
   const mode: Mode = params.get('by') === 'employees' ? 'employees' : 'sites';
   const search = params.get('q') ?? '';
@@ -344,7 +348,7 @@ export default function VaultPage() {
     actions = (
       <DownloadButton
         label="הורדת התיקייה (ZIP)"
-        testId="vault-zip"
+        testId="drive-zip"
         busy={busy === 'zip'}
         onClick={() => { void run('zip', () => downloadSiteMonthZip(siteId, month), `${name}_${month}.zip`); }}
       />
@@ -365,7 +369,7 @@ export default function VaultPage() {
     actions = (
       <DownloadButton
         label="הורדת התיקייה (ZIP)"
-        testId="vault-zip"
+        testId="drive-zip"
         busy={busy === 'zip'}
         onClick={() => { void run('zip', () => downloadEmployeeMonthZip(employeeId, month), `${name}_${month}.zip`); }}
       />
@@ -405,15 +409,17 @@ export default function VaultPage() {
   }
 
   return (
-    <div className="h-full min-h-0 flex flex-col bg-background-light dark:bg-background-dark" dir="rtl" data-testid="vault">
+    <div className="h-full min-h-0 flex flex-col bg-background-light dark:bg-background-dark" dir="rtl" data-testid="drive">
       <ToastContainer />
       <div className="shrink-0 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-3 flex flex-wrap items-center gap-3">
         <span className="w-10 h-10 grid place-items-center rounded-xl bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300">
-          <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>inventory_2</span>
+          <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>cloud</span>
         </span>
         <div className="me-2">
-          <h1 className="text-lg font-bold leading-6 text-slate-900 dark:text-white">הכספת</h1>
-          <p className="text-xs text-slate-500">כל כרטיסי העבודה, הדוחות והקבצים של הארגון</p>
+          <h1 className="text-lg font-bold leading-6 text-slate-900 dark:text-white">Drive</h1>
+          <p className="text-xs text-slate-500">
+            {canSeeReports ? 'כל כרטיסי העבודה, הדוחות והקבצים של הארגון' : 'כרטיסי העבודה והקבצים של האתרים שלך'}
+          </p>
         </div>
         <div role="tablist" aria-label="תצוגה" className="inline-flex h-10 items-center rounded-xl border border-slate-200 dark:border-slate-700 p-1 bg-slate-50 dark:bg-slate-900">
           {([['sites', 'לפי אתרים', 'apartment'], ['employees', 'לפי עובדים', 'group']] as const).map(([key, label, icon]) => (
@@ -421,7 +427,7 @@ export default function VaultPage() {
               key={key}
               role="tab"
               aria-selected={mode === key}
-              data-testid={`vault-mode-${key}`}
+              data-testid={`drive-mode-${key}`}
               onClick={() => setParams(key === 'employees' ? new URLSearchParams({ by: 'employees' }) : new URLSearchParams())}
               className={`h-8 px-3 text-sm font-semibold rounded-lg inline-flex items-center gap-1.5 ${
                 mode === key ? 'bg-white dark:bg-slate-700 text-primary shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
@@ -437,7 +443,7 @@ export default function VaultPage() {
             <span className="material-symbols-outlined absolute start-2.5 top-1/2 -translate-y-1/2 text-[18px] text-slate-400">search</span>
             <input
               value={search}
-              data-testid="vault-search"
+              data-testid="drive-search"
               onChange={(event) => go({ q: event.target.value || null }, true)}
               placeholder={mode === 'sites' ? 'חיפוש אתר או קבלן…' : 'חיפוש עובד לפי שם או דרכון…'}
               className="w-full h-10 rounded-lg border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 ps-9 pe-3 text-sm"
@@ -449,7 +455,7 @@ export default function VaultPage() {
       <div className="flex-1 min-h-0 overflow-y-auto p-4">
         <div className="flex flex-wrap items-center gap-2 mb-4 min-h-9">
           <nav className="flex items-center gap-1 text-sm min-w-0 flex-wrap" aria-label="נתיב">
-            <span className="material-symbols-outlined text-[18px] text-violet-500">inventory_2</span>
+            <span className="material-symbols-outlined text-[18px] text-violet-500">cloud</span>
             {crumbs.map((crumb, index) => (
               <span key={index} className="inline-flex items-center gap-1">
                 {index > 0 && <span className="material-symbols-outlined text-[16px] text-slate-300">chevron_left</span>}

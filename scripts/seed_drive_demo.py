@@ -1,4 +1,4 @@
-"""Seed demo data for testing the vault (הכספת) in the UI.
+"""Seed demo data for testing Drive in the UI.
 
 Works on the demo sites ("הדגמה…") of the business admin@example.com logs into
 (code `automatehq`); run the other demo seeds first so those sites have work
@@ -6,19 +6,19 @@ cards. Only rows this script creates are touched, and re-running rebuilds them.
 
 What you get
   * Accountant login: payroll@example.com / password123 (role ACCOUNTANT) —
-    sees only the vault.
+    sees only the drive.
   * A generated work-card image (SVG) for every demo work card that had no
     image, so site and employee folders show real thumbnails.
   * Files in a few site month folders (an Excel, a PDF, a CSV), uploaded by
     the admin and by the accountant.
 
-Everything else in the vault (sites, employees, months, the reports) is the
+Everything else in the drive (sites, employees, months, the reports) is the
 live data already in the database.
 
 Usage (from repo root):
     set -a && . ./.env && set +a
-    PYTHONPATH=. venv/bin/python scripts/seed_vault_demo.py            # (re)create
-    PYTHONPATH=. venv/bin/python scripts/seed_vault_demo.py --cleanup  # remove it
+    PYTHONPATH=. venv/bin/python scripts/seed_drive_demo.py            # (re)create
+    PYTHONPATH=. venv/bin/python scripts/seed_drive_demo.py --cleanup  # remove it
 """
 import calendar
 import sys
@@ -31,7 +31,7 @@ from werkzeug.security import generate_password_hash
 
 from backend.app import create_app, db
 from backend.app.models import Business, Employee, Site, User, WorkCard, WorkCardFile
-from backend.app.models.vault import VaultFile
+from backend.app.models.drive import DriveFile
 from backend.app.utils import utc_now
 
 TARGET_CODE = 'automatehq'
@@ -123,7 +123,7 @@ def _card_svg(card, employee, site):
             parts.append(f'<text x="{x}" y="{y}" font-size="14" fill="#1a2a6c" text-anchor="end" '
                          f'font-family="Comic Sans MS, Arial">{escape(value)}</text>')
         parts.append(f'<line x1="24" y1="{y + 7}" x2="{width - 24}" y2="{y + 7}" stroke="#ddd"/>')
-    parts.append(f'<text x="24" y="{height - 14}" font-size="12" fill="#999">demo image · vault seed</text>')
+    parts.append(f'<text x="24" y="{height - 14}" font-size="12" fill="#999">demo image · drive seed</text>')
     parts.append('</svg>')
     return '\n'.join(parts).encode('utf-8')
 
@@ -135,7 +135,7 @@ def _demo_sites(business):
 def cleanup(business):
     site_ids = [s.id for s in _demo_sites(business)]
     if site_ids:
-        VaultFile.query.filter(VaultFile.site_id.in_(site_ids)).delete(synchronize_session=False)
+        DriveFile.query.filter(DriveFile.site_id.in_(site_ids)).delete(synchronize_session=False)
         card_ids = [row[0] for row in db.session.query(WorkCard.id).filter(WorkCard.site_id.in_(site_ids)).all()]
         if card_ids:
             WorkCardFile.query.filter(
@@ -143,7 +143,7 @@ def cleanup(business):
             ).delete(synchronize_session=False)
     accountant = User.query.filter_by(email=ACCOUNTANT_EMAIL).first()
     if accountant:
-        VaultFile.query.filter_by(uploaded_by_user_id=accountant.id).delete(synchronize_session=False)
+        DriveFile.query.filter_by(uploaded_by_user_id=accountant.id).delete(synchronize_session=False)
         db.session.delete(accountant)
     db.session.commit()
 
@@ -194,7 +194,7 @@ def seed(business, admin):
     ]
     for index, (site_id, month) in enumerate(busiest):
         for name, content_type, data, uploader in samples[: 3 - index]:
-            db.session.add(VaultFile(
+            db.session.add(DriveFile(
                 business_id=business.id, site_id=site_id, processing_month=month, file_name=name,
                 content_type=content_type, size_bytes=len(data), data=data, uploaded_by_user_id=uploader.id,
                 created_at=utc_now() - timedelta(hours=index * 5 + 1),
@@ -212,7 +212,7 @@ def main():
             sys.exit(f'Business {TARGET_CODE!r} or {ADMIN_EMAIL} not found')
         cleanup(business)
         if '--cleanup' in sys.argv:
-            print('Vault demo data removed')
+            print('Drive demo data removed')
             return
         seed(business, admin)
         print(f'\nAccountant login: {ACCOUNTANT_EMAIL} / {ACCOUNTANT_PASSWORD}')

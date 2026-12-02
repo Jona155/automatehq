@@ -30,7 +30,7 @@ export default function TenantGuard() {
   // Validate URL business code matches user's business
   if (businessCode !== business.code) {
     // Redirect to user's correct tenant dashboard
-    return <Navigate to={`/${business.code}/${user?.role === 'ACCOUNTANT' ? 'vault' : 'dashboard'}`} replace />;
+    return <Navigate to={`/${business.code}/${user?.role === 'ACCOUNTANT' ? 'drive' : 'dashboard'}`} replace />;
   }
 
   return <Outlet />;

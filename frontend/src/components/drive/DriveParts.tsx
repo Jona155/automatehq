@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import ImageZoomViewer from '../ImageZoomViewer';
-import { getCardFile, type VaultCard } from '../../api/vault';
+import { getCardFile, type DriveCard } from '../../api/drive';
 import { downloadBlobFile } from '../../utils/fileDownload';
 
 export const monthTitle = (month: string) => {
@@ -53,7 +53,7 @@ export function Grid({ children, wide }: { children: ReactNode; wide?: boolean }
 
 export function EmptyState({ icon, text }: { icon: string; text: string }) {
   return (
-    <div className="py-16 text-center text-slate-400" data-testid="vault-empty">
+    <div className="py-16 text-center text-slate-400" data-testid="drive-empty">
       <span className="material-symbols-outlined text-4xl">{icon}</span>
       <p className="mt-2 text-sm">{text}</p>
     </div>
@@ -70,7 +70,7 @@ export function SectionTitle({ icon, children, trailing }: { icon: string; child
   );
 }
 
-export function CardThumb({ card, onOpen, showSite }: { card: VaultCard; onOpen: () => void; showSite?: boolean }) {
+export function CardThumb({ card, onOpen, showSite }: { card: DriveCard; onOpen: () => void; showSite?: boolean }) {
   const [src, setSrc] = useState<string | null>(null);
   const isImage = card.content_type.startsWith('image/');
   useEffect(() => {
@@ -117,7 +117,7 @@ export function CardThumb({ card, onOpen, showSite }: { card: VaultCard; onOpen:
 }
 
 export function CardLightbox({ cards, index, title, onIndex, onClose }: {
-  cards: VaultCard[]; index: number; title: string; onIndex: (index: number) => void; onClose: () => void;
+  cards: DriveCard[]; index: number; title: string; onIndex: (index: number) => void; onClose: () => void;
 }) {
   const card = cards[index];
   const [src, setSrc] = useState<string | null>(null);

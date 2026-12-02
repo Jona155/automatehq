@@ -1,4 +1,4 @@
-"""The vault (הכספת): browsing work cards, live reports and files by site and
+"""Drive: browsing work cards, live reports and files by site and
 by employee; who may reach it."""
 import os
 import unittest
@@ -18,7 +18,7 @@ from backend.app.auth_utils import encode_auth_token
 from backend.app.models.business import Business
 from backend.app.models.sites import Employee, Site
 from backend.app.models.users import User
-from backend.app.models.vault import VaultFile
+from backend.app.models.drive import DriveFile
 from backend.app.models.work_cards import WorkCard, WorkCardDayEntry, WorkCardFile
 from backend.app.repositories.business_repository import BusinessRepository
 
@@ -26,9 +26,9 @@ PNG = b'\x89PNG\r\n\x1a\nfake-image-bytes'
 FEB, MAR = date(2026, 2, 1), date(2026, 3, 1)
 
 
-class VaultTests(unittest.TestCase):
+class DriveTests(unittest.TestCase):
     def setUp(self):
-        self.env = patch.dict(os.environ, {'VAULT_ENABLED': 'true'})
+        self.env = patch.dict(os.environ, {'DRIVE_ENABLED': 'true'})
         self.env.start()
         self.app = create_app()
         self.client = self.app.test_client()
@@ -36,8 +36,8 @@ class VaultTests(unittest.TestCase):
         self.ctx.push()
 
         suffix = uuid.uuid4().hex[:8]
-        self.business = Business(name=f'Vault {suffix}', code=f'vault-{suffix}', is_active=True)
-        self.other_business = Business(name=f'Vault Other {suffix}', code=f'vault-other-{suffix}', is_active=True)
+        self.business = Business(name=f'Drive {suffix}', code=f'drive-{suffix}', is_active=True)
+        self.other_business = Business(name=f'Drive Other {suffix}', code=f'drive-other-{suffix}', is_active=True)
         db.session.add_all([self.business, self.other_business])
         db.session.flush()
 
@@ -45,17 +45,19 @@ class VaultTests(unittest.TestCase):
             return User(business_id=self.business.id, full_name=name, role=role, password_hash='n/a',
                         email=f'{name.lower().replace(" ", "-")}-{suffix}@example.com', is_active=True)
 
-        self.admin = user('ADMIN', 'Vault Admin')
-        self.accountant = user('ACCOUNTANT', 'Vault Accountant')
-        self.field_manager = user('FIELD_MANAGER', 'Vault Field')
+        self.admin = user('ADMIN', 'Drive Admin')
+        self.accountant = user('ACCOUNTANT', 'Drive Accountant')
+        self.field_manager = user('FIELD_MANAGER', 'Drive Field')
+        self.operator = user('OPERATOR_MANAGER', 'Drive Operator')
         self.site = Site(business_id=self.business.id, site_name=f'North {suffix}', is_active=True, hourly_tariff=50)
         self.site_b = Site(business_id=self.business.id, site_name=f'South {suffix}', is_active=True)
         self.empty_site = Site(business_id=self.business.id, site_name=f'Empty {suffix}', is_active=True)
         self.old_site = Site(business_id=self.business.id, site_name=f'Closed {suffix}', is_active=False)
         self.foreign_site = Site(business_id=self.other_business.id, site_name=f'Foreign {suffix}', is_active=True)
-        db.session.add_all([self.admin, self.accountant, self.field_manager, self.site, self.site_b,
+        db.session.add_all([self.admin, self.accountant, self.field_manager, self.operator, self.site, self.site_b,
                             self.empty_site, self.old_site, self.foreign_site])
         db.session.flush()
+        self.site.field_manager_id = self.field_manager.id  # the field manager runs North only
 
         self.alice = Employee(business_id=self.business.id, site_id=self.site.id, full_name='Alice Cohen',
                               passport_id=f'A{suffix}', is_active=True)
@@ -82,7 +84,7 @@ class VaultTests(unittest.TestCase):
         self.bob_feb = card(self.site, self.bob, FEB, name='bob-feb.png')
         self.rejected = card(self.site, self.bob, MAR, status='REJECTED')
         self.splitting = card(self.site, None, MAR, status='SPLITTING')
-        self.manual = card(self.site, self.bob, MAR, with_file=False)  # no image: not in the vault
+        self.manual = card(self.site, self.bob, MAR, with_file=False)  # no image: not in the drive
         self.unassigned = card(self.site, None, FEB, status='NEEDS_ASSIGNMENT', name='who.png')
         self.closed_card = card(self.old_site, self.bob, FEB)
         db.session.add(WorkCardDayEntry(work_card_id=self.alice_feb.id, day_of_month=2, total_hours=8,
@@ -95,6 +97,7 @@ class VaultTests(unittest.TestCase):
             'admin': {'Authorization': f'Bearer {encode_auth_token(self.admin.id)}'},
             'accountant': {'Authorization': f'Bearer {encode_auth_token(self.accountant.id)}'},
             'field': {'Authorization': f'Bearer {encode_auth_token(self.field_manager.id)}'},
+            'operator': {'Authorization': f'Bearer {encode_auth_token(self.operator.id)}'},
         }
 
     def tearDown(self):
@@ -107,7 +110,7 @@ class VaultTests(unittest.TestCase):
             self.env.stop()
 
     def _get(self, path, who='accountant', **params):
-        return self.client.get(f'/api/vault{path}', headers=self.headers[who], query_string=params)
+        return self.client.get(f'/api/drive{path}', headers=self.headers[who], query_string=params)
 
     def _data(self, path, who='accountant', **params):
         response = self._get(path, who, **params)
@@ -116,13 +119,13 @@ class VaultTests(unittest.TestCase):
 
     def _upload(self, who='accountant', name='hours.xlsx', data=b'xlsx-bytes', site=None, month='2026-02'):
         return self.client.post(
-            f'/api/vault/sites/{(site or self.site).id}/months/{month}/files', headers=self.headers[who],
+            f'/api/drive/sites/{(site or self.site).id}/months/{month}/files', headers=self.headers[who],
             data={'file': (BytesIO(data), name)}, content_type='multipart/form-data',
         )
 
     # --- access ---
 
-    def test_accountant_reaches_only_the_vault_and_auth(self):
+    def test_accountant_reaches_only_the_drive_and_auth(self):
         self.assertEqual(self.client.get('/api/auth/me', headers=self.headers['accountant']).status_code, 200)
         self.assertEqual(self.client.get('/api/sites', headers=self.headers['accountant']).status_code, 403)
         self.assertEqual(
@@ -132,12 +135,46 @@ class VaultTests(unittest.TestCase):
         self.assertEqual(self._get('/sites').status_code, 200)
 
     def test_other_roles_are_kept_out(self):
-        self.assertEqual(self._get('/sites', 'field').status_code, 403)
-        status = self._data('/status', 'field')
-        self.assertFalse(status['can_view'])
+        self.assertEqual(self._get('/sites', 'operator').status_code, 403)
+        self.assertFalse(self._data('/status', 'operator')['can_view'])
 
-    def test_disabled_flag_hides_the_vault(self):
-        with patch.dict(os.environ, {'VAULT_ENABLED': 'false'}):
+    # --- field manager: own sites only, no reports ---
+
+    def test_field_manager_sees_only_their_sites(self):
+        status = self._data('/status', 'field')
+        self.assertTrue(status['can_view'])
+        self.assertFalse(status['can_see_reports'])
+        self.assertEqual([s['name'] for s in self._data('/sites', 'field')], [self.site.site_name])
+        self.assertEqual(self._get(f'/sites/{self.site_b.id}/months', 'field').status_code, 404)
+        self.assertEqual(self._get(f'/sites/{self.site_b.id}/months/2026-03', 'field').status_code, 404)
+
+    def test_field_manager_employees_are_limited_to_their_sites(self):
+        names = [e['full_name'] for e in self._data('/employees', 'field')['employees']]
+        self.assertEqual(names, ['Alice Cohen', 'Bob Levi'])
+        # Alice's March card is at South: not visible to North's field manager.
+        months = self._data(f'/employees/{self.alice.id}/months', 'field')['months']
+        self.assertEqual([m['month'] for m in months], ['2026-02'])
+        self.assertEqual(self._get(f'/employees/{self.alice.id}/months/2026-03/zip', 'field').status_code, 404)
+        self.assertEqual(self._get(f'/cards/{self.alice_mar_b.id}/file', 'field').status_code, 404)
+        self.assertEqual(self._get(f'/cards/{self.alice_feb.id}/file', 'field').data, PNG)
+
+    def test_field_manager_does_not_get_reports(self):
+        folder = self._data(f'/sites/{self.site.id}/months/2026-02', 'field')
+        self.assertEqual(folder['reports'], [])
+        self.assertEqual(len(folder['employees']), 3)
+        self.assertEqual(self._get(f'/sites/{self.site.id}/months/2026-02/reports/summary', 'field').status_code, 403)
+        names = zipfile.ZipFile(BytesIO(self._get(f'/sites/{self.site.id}/months/2026-02/zip', 'field').data)).namelist()
+        self.assertFalse(any('/reports/' in n for n in names), names)
+        self.assertTrue(any('/work_cards/' in n for n in names), names)
+
+    def test_field_manager_files_follow_their_sites(self):
+        self.assertEqual(self._upload('field').status_code, 201)
+        self.assertEqual(self._upload('field', site=self.site_b).status_code, 404)
+        south_file = self._upload('admin', site=self.site_b, month='2026-03').get_json()['data'][0]
+        self.assertEqual(self._get(f"/files/{south_file['id']}/download", 'field').status_code, 404)
+
+    def test_disabled_flag_hides_the_drive(self):
+        with patch.dict(os.environ, {'DRIVE_ENABLED': 'false'}):
             self.assertEqual(self._get('/sites').status_code, 404)
             self.assertFalse(self._data('/status')['enabled'])
 
@@ -241,12 +278,12 @@ class VaultTests(unittest.TestCase):
         # The accountant cannot delete the admin's file; the admin can delete anyone's.
         admin_file = self._upload('admin', name='admin.pdf').get_json()['data'][-1]
         self.assertEqual(
-            self.client.delete(f"/api/vault/files/{admin_file['id']}", headers=self.headers['accountant']).status_code, 403,
+            self.client.delete(f"/api/drive/files/{admin_file['id']}", headers=self.headers['accountant']).status_code, 403,
         )
         self.assertEqual(
-            self.client.delete(f"/api/vault/files/{files[0]['id']}", headers=self.headers['admin']).status_code, 200,
+            self.client.delete(f"/api/drive/files/{files[0]['id']}", headers=self.headers['admin']).status_code, 200,
         )
-        self.assertEqual(VaultFile.query.filter_by(business_id=self.business_id).count(), 1)
+        self.assertEqual(DriveFile.query.filter_by(business_id=self.business_id).count(), 1)
 
     def test_file_checks(self):
         self.assertEqual(self._upload(name='run.exe').status_code, 400)

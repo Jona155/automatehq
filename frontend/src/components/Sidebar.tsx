@@ -3,7 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { useSidebar } from '../context/SidebarContext';
 import { usePermissions } from '../hooks/usePermissions';
 import { useReportEditorEnabled } from '../hooks/useReportEditorEnabled';
-import { useVault } from '../hooks/useVault';
+import { useDrive } from '../hooks/useDrive';
 import { useEffect, useState, type ReactNode } from 'react';
 
 const SIDEBAR_WIDTH_EXPANDED = 'w-64';
@@ -170,7 +170,7 @@ export default function Sidebar() {
   const { logout, business, selectedBusiness, user } = useAuth();
   const { collapsed, toggle } = useSidebar();
   const { isAdmin, isApplicationManager, isOperatorManager, isFieldManager, isAccountant } = usePermissions();
-  const vault = useVault();
+  const drive = useDrive();
   const location = useLocation();
 
   const base = `/${business?.code || selectedBusiness?.code || 'default'}`;
@@ -294,10 +294,10 @@ export default function Sidebar() {
       </div>
 
       <nav className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-3">
-        {/* ─── הכספת ─── */}
-        {vault.can_view && (
+        {/* ─── Drive ─── */}
+        {drive.can_view && (
           <div className={`space-y-0.5 ${isAccountant ? '' : 'mb-1'}`}>
-            <NavRow to={`${base}/vault`} icon="inventory_2" label="הכספת" collapsed={collapsed} />
+            <NavRow to={`${base}/drive`} icon="cloud" label="Drive" collapsed={collapsed} />
           </div>
         )}
 

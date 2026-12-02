@@ -36,14 +36,14 @@ function ImpersonationBanner() {
 function LayoutContent() {
   const isReviewRoute = Boolean(useMatch('/:businessCode/sites/:siteId/review'));
   const isReportEditorRoute = Boolean(useMatch('/:businessCode/sites/:siteId/reports'));
-  const isVaultRoute = Boolean(useMatch('/:businessCode/vault'));
-  const isFullBleed = isReviewRoute || isReportEditorRoute || isVaultRoute;
+  const isDriveRoute = Boolean(useMatch('/:businessCode/drive'));
+  const isFullBleed = isReviewRoute || isReportEditorRoute || isDriveRoute;
   const { user } = useAuth();
   const { businessCode } = useParams();
 
-  // The payroll accountant works in the vault only.
-  if (user?.role === 'ACCOUNTANT' && !isVaultRoute) {
-    return <Navigate to={`/${businessCode}/vault`} replace />;
+  // The payroll accountant works in the drive only.
+  if (user?.role === 'ACCOUNTANT' && !isDriveRoute) {
+    return <Navigate to={`/${businessCode}/drive`} replace />;
   }
 
   return (

@@ -1,6 +1,6 @@
-"""add vault files
+"""add drive files
 
-Additive only: one new table for files added to the vault's folders.
+Additive only: one new table for files added to the drive's folders.
 
 Revision ID: e1a2b3c4d5e6
 Revises: d0z1a2b3c4d5
@@ -21,7 +21,7 @@ UUID = postgresql.UUID(as_uuid=True)
 
 def upgrade():
     op.create_table(
-        'vault_files',
+        'drive_files',
         sa.Column('id', UUID, nullable=False),
         sa.Column('business_id', UUID, nullable=False),
         sa.Column('site_id', UUID, nullable=False),
@@ -38,10 +38,10 @@ def upgrade():
         sa.PrimaryKeyConstraint('id'),
     )
     op.create_index(
-        'ix_vault_files_business_site_month', 'vault_files', ['business_id', 'site_id', 'processing_month'],
+        'ix_drive_files_business_site_month', 'drive_files', ['business_id', 'site_id', 'processing_month'],
     )
 
 
 def downgrade():
-    op.drop_index('ix_vault_files_business_site_month', table_name='vault_files')
-    op.drop_table('vault_files')
+    op.drop_index('ix_drive_files_business_site_month', table_name='drive_files')
+    op.drop_table('drive_files')

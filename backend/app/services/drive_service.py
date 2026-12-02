@@ -1,4 +1,4 @@
-"""The vault (הכספת): the organization's drive for payroll material.
+"""Drive: the organization's drive for payroll material.
 
 Everything is read live — work cards as they are now, the site reports built
 exactly like the downloads — and organised two ways:
@@ -21,7 +21,7 @@ from sqlalchemy.orm import joinedload, load_only
 from ..extensions import db
 from ..models.sites import Employee, Site
 from ..models.users import User
-from ..models.vault import VaultFile
+from ..models.drive import DriveFile
 from ..models.work_cards import WorkCard, WorkCardFile
 from ..utils import utc_now
 from .sites.report_adjustments_service import REPORT_LOAD_OPTIONS, load_report_site_data
@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 REPORT_TITLES = {REPORT_SUMMARY: 'סיכום חודשי', REPORT_SALARY: 'דוח שכר'}
-# Cards the vault never shows: rejected ones, and PDF parents being split into cards.
+# Cards the drive never shows: rejected ones, and PDF parents being split into cards.
 HIDDEN_CARD_STATUSES = ('REJECTED', 'SPLITTING')
 EMPLOYEE_LIST_LIMIT = 200
 FILE_MAX_BYTES = 20 * 1024 * 1024
@@ -40,11 +40,29 @@ FILE_EXTENSIONS = {'xlsx', 'xls', 'xlsm', 'csv', 'pdf', 'doc', 'docx', 'txt', 'p
 
 
 def is_enabled():
-    return os.environ.get('VAULT_ENABLED', 'false').strip().lower() in ('1', 'true', 'yes', 'on')
+    return os.environ.get('DRIVE_ENABLED', 'false').strip().lower() in ('1', 'true', 'yes', 'on')
 
 
-class VaultError(Exception):
-    """A request the vault refuses, with a message fit for the user."""
+class Scope:
+    """What a user may see in the drive: ``site_ids`` None means every site of
+    the business; ``reports`` False hides the Summary/Salary reports."""
+
+    def __init__(self, site_ids=None, reports=True):
+        self.site_ids = None if site_ids is None else set(site_ids)
+        self.reports = reports
+
+    def allows(self, site_id):
+        return self.site_ids is None or site_id in self.site_ids
+
+    def card_filter(self):
+        return [] if self.site_ids is None else [WorkCard.site_id.in_(list(self.site_ids))]
+
+
+FULL = Scope()
+
+
+class DriveError(Exception):
+    """A request the drive refuses, with a message fit for the user."""
 
     def __init__(self, message, status_code=400):
         super().__init__(message)
@@ -59,7 +77,7 @@ def parse_month(raw):
             return datetime.strptime(raw or '', fmt).date().replace(day=1)
         except ValueError:
             continue
-    raise VaultError('Invalid month. Use YYYY-MM')
+    raise DriveError('Invalid month. Use YYYY-MM')
 
 
 def month_key(month):
@@ -77,35 +95,42 @@ def _user_names(user_ids):
     return {user.id: user.full_name for user in User.query.filter(User.id.in_(ids)).all()}
 
 
-def _visible_cards(business_id):
-    """Work cards that have a file and are not hidden, as a query over (WorkCard)."""
+def _visible_cards(business_id, scope=FULL):
+    """Work cards that have a file, are not hidden and are in ``scope``, as a query over (WorkCard)."""
     return (
         db.session.query(WorkCard)
         .join(WorkCardFile, WorkCardFile.work_card_id == WorkCard.id)
-        .filter(WorkCard.business_id == business_id, WorkCard.review_status.notin_(HIDDEN_CARD_STATUSES))
+        .filter(
+            WorkCard.business_id == business_id, WorkCard.review_status.notin_(HIDDEN_CARD_STATUSES),
+            *scope.card_filter(),
+        )
     )
 
 
-def _site_or_404(business_id, site_id):
+def _site_or_404(business_id, site_id, scope=FULL):
     site = Site.query.filter_by(id=site_id, business_id=business_id).first()
-    if site is None:
-        raise VaultError('Site not found', 404)
+    if site is None or not scope.allows(site.id):
+        raise DriveError('Site not found', 404)
     return site
 
 
-def _employee_or_404(business_id, employee_id):
+def _employee_or_404(business_id, employee_id, scope=FULL):
+    """The employee; a user limited to some sites sees only employees with cards there."""
     employee = Employee.query.filter_by(id=employee_id, business_id=business_id).first()
+    if employee is not None and scope.site_ids is not None:
+        if not _visible_cards(business_id, scope).filter(WorkCard.employee_id == employee.id).first():
+            employee = None
     if employee is None:
-        raise VaultError('Employee not found', 404)
+        raise DriveError('Employee not found', 404)
     return employee
 
 
 # --- top level: sites / employees --------------------------------------------------
 
-def _site_month_stats(business_id, site_id=None):
+def _site_month_stats(business_id, site_id=None, scope=FULL):
     """{site_id: {month: {'cards', 'employees', 'files'}}} for months with material."""
     cards = (
-        _visible_cards(business_id)
+        _visible_cards(business_id, scope)
         .with_entities(
             WorkCard.site_id, WorkCard.processing_month,
             func.count(WorkCard.id), func.count(func.distinct(WorkCard.employee_id)),
@@ -113,24 +138,26 @@ def _site_month_stats(business_id, site_id=None):
         .filter(WorkCard.site_id.isnot(None))
     )
     files = (
-        db.session.query(VaultFile.site_id, VaultFile.processing_month, func.count(VaultFile.id))
-        .filter(VaultFile.business_id == business_id)
+        db.session.query(DriveFile.site_id, DriveFile.processing_month, func.count(DriveFile.id))
+        .filter(DriveFile.business_id == business_id)
     )
     if site_id is not None:
         cards = cards.filter(WorkCard.site_id == site_id)
-        files = files.filter(VaultFile.site_id == site_id)
+        files = files.filter(DriveFile.site_id == site_id)
+    if scope.site_ids is not None:
+        files = files.filter(DriveFile.site_id.in_(list(scope.site_ids)))
     stats = {}
     for sid, month, card_count, employee_count in cards.group_by(WorkCard.site_id, WorkCard.processing_month).all():
         stats.setdefault(sid, {})[month] = {'cards': card_count, 'employees': employee_count, 'files': 0}
-    for sid, month, file_count in files.group_by(VaultFile.site_id, VaultFile.processing_month).all():
+    for sid, month, file_count in files.group_by(DriveFile.site_id, DriveFile.processing_month).all():
         entry = stats.setdefault(sid, {}).setdefault(month, {'cards': 0, 'employees': 0, 'files': 0})
         entry['files'] = file_count
     return stats
 
 
-def list_sites(business_id):
-    """Every active site, plus inactive ones that still hold material."""
-    stats = _site_month_stats(business_id)
+def list_sites(business_id, scope=FULL):
+    """Every active site in scope, plus inactive ones that still hold material."""
+    stats = _site_month_stats(business_id, scope=scope)
     sites = (
         Site.query.options(joinedload(Site.contractor))
         .filter(Site.business_id == business_id)
@@ -139,6 +166,8 @@ def list_sites(business_id):
     )
     result = []
     for site in sites:
+        if not scope.allows(site.id):
+            continue
         months = stats.get(site.id, {})
         if not site.is_active and not months:
             continue
@@ -156,11 +185,11 @@ def list_sites(business_id):
     return result
 
 
-def list_employees(business_id, query=None, limit=EMPLOYEE_LIST_LIMIT):
-    """Employees with at least one work card in the vault, matching ``query``
+def list_employees(business_id, query=None, limit=EMPLOYEE_LIST_LIMIT, scope=FULL):
+    """Employees with at least one work card in the drive, matching ``query``
     (name or passport). Returns (employees, total_matching)."""
     stats = (
-        _visible_cards(business_id)
+        _visible_cards(business_id, scope)
         .with_entities(
             WorkCard.employee_id.label('employee_id'),
             func.count(func.distinct(WorkCard.processing_month)).label('months'),
@@ -203,9 +232,9 @@ def list_employees(business_id, query=None, limit=EMPLOYEE_LIST_LIMIT):
 
 # --- site folders ---------------------------------------------------------------------
 
-def site_months(business_id, site_id):
-    site = _site_or_404(business_id, site_id)
-    months = _site_month_stats(business_id, site.id).get(site.id, {})
+def site_months(business_id, site_id, scope=FULL):
+    site = _site_or_404(business_id, site_id, scope)
+    months = _site_month_stats(business_id, site.id, scope).get(site.id, {})
     return {
         'site': {'id': str(site.id), 'name': site.site_name},
         'months': [
@@ -229,7 +258,7 @@ def _card_dict(card, file, site_names=None):
     }
 
 
-def _cards_with_files(business_id, *filters):
+def _cards_with_files(business_id, *filters, scope=FULL):
     return (
         db.session.query(WorkCard, WorkCardFile)
         .join(WorkCardFile, WorkCardFile.work_card_id == WorkCard.id)
@@ -243,14 +272,18 @@ def _cards_with_files(business_id, *filters):
                 WorkCardFile.file_name, WorkCardFile.file_size_bytes,
             ),
         )
-        .filter(WorkCard.business_id == business_id, WorkCard.review_status.notin_(HIDDEN_CARD_STATUSES), *filters)
+        .filter(
+            WorkCard.business_id == business_id, WorkCard.review_status.notin_(HIDDEN_CARD_STATUSES),
+            *filters, *scope.card_filter(),
+        )
         .order_by(WorkCard.created_at)
     )
 
 
-def site_month(business_id, site_id, month, current_user):
-    """A site's month folder: the reports, the work cards by employee and the files."""
-    site = _site_or_404(business_id, site_id)
+def site_month(business_id, site_id, month, current_user, scope=FULL):
+    """A site's month folder: the reports (if the user may see them), the work
+    cards by employee and the files."""
+    site = _site_or_404(business_id, site_id, scope)
     rows = _cards_with_files(business_id, WorkCard.site_id == site.id, WorkCard.processing_month == month).all()
     employee_ids = {card.employee_id for card, _ in rows if card.employee_id}
     employees = {
@@ -270,7 +303,7 @@ def site_month(business_id, site_id, month, current_user):
     return {
         'site': {'id': str(site.id), 'name': site.site_name},
         'month': month_key(month),
-        'reports': [{'type': t, 'title': REPORT_TITLES[t]} for t in REPORT_TYPES],
+        'reports': [{'type': t, 'title': REPORT_TITLES[t]} for t in REPORT_TYPES] if scope.reports else [],
         'employees': sorted(groups.values(), key=lambda g: (g['employee_id'] is None, g['full_name'] or '')),
         'files': list_files(business_id, site.id, month, current_user),
     }
@@ -278,10 +311,10 @@ def site_month(business_id, site_id, month, current_user):
 
 # --- employee folders ---------------------------------------------------------------
 
-def employee_months(business_id, employee_id):
-    employee = _employee_or_404(business_id, employee_id)
+def employee_months(business_id, employee_id, scope=FULL):
+    employee = _employee_or_404(business_id, employee_id, scope)
     rows = (
-        _visible_cards(business_id)
+        _visible_cards(business_id, scope)
         .with_entities(WorkCard.processing_month, WorkCard.site_id, func.count(WorkCard.id))
         .filter(WorkCard.employee_id == employee.id)
         .group_by(WorkCard.processing_month, WorkCard.site_id)
@@ -304,9 +337,11 @@ def employee_months(business_id, employee_id):
     }
 
 
-def employee_month(business_id, employee_id, month):
-    employee = _employee_or_404(business_id, employee_id)
-    rows = _cards_with_files(business_id, WorkCard.employee_id == employee.id, WorkCard.processing_month == month).all()
+def employee_month(business_id, employee_id, month, scope=FULL):
+    employee = _employee_or_404(business_id, employee_id, scope)
+    rows = _cards_with_files(
+        business_id, WorkCard.employee_id == employee.id, WorkCard.processing_month == month, scope=scope,
+    ).all()
     site_ids = {card.site_id for card, _ in rows if card.site_id}
     site_names = {s.id: s.site_name for s in Site.query.filter(Site.id.in_(site_ids)).all()} if site_ids else {}
     return {
@@ -316,26 +351,28 @@ def employee_month(business_id, employee_id, month):
     }
 
 
-def card_file(business_id, card_id):
+def card_file(business_id, card_id, scope=FULL):
     row = (
         db.session.query(WorkCard, WorkCardFile)
         .join(WorkCardFile, WorkCardFile.work_card_id == WorkCard.id)
         .filter(WorkCard.id == card_id, WorkCard.business_id == business_id)
         .first()
     )
-    if row is None:
-        raise VaultError('Work card not found', 404)
+    if row is None or not scope.allows(row[0].site_id) or row[0].review_status in HIDDEN_CARD_STATUSES:
+        raise DriveError('Work card not found', 404)
     return row
 
 
 # --- live reports ---------------------------------------------------------------------
 
-def build_report(business_id, site_id, month, report_type):
+def build_report(business_id, site_id, month, report_type, scope=FULL):
     """(xlsx_bytes, filename) of the site's report for the month, built exactly
     like the report downloads."""
     if report_type not in REPORT_TYPES:
-        raise VaultError('Unknown report type', 404)
-    site = _site_or_404(business_id, site_id)
+        raise DriveError('Unknown report type', 404)
+    site = _site_or_404(business_id, site_id, scope)
+    if not scope.reports:
+        raise DriveError('אין הרשאה להוריד דוחות', 403)
     options = REPORT_LOAD_OPTIONS[report_type]
     site_data = load_report_site_data(
         [site.id], month.strftime('%Y-%m-%d'), options['approved_only'],
@@ -353,8 +390,8 @@ def build_report(business_id, site_id, month, report_type):
                 site_data['status_matrix'], site_data.get('comment_matrix'),
             )
     except (FileNotFoundError, ValueError) as exc:
-        logger.warning('Vault could not build %s report for site %s %s: %s', report_type, site.id, month, exc)
-        raise VaultError(f'לא ניתן להפיק את {REPORT_TITLES[report_type]} לחודש זה', 404) from exc
+        logger.warning('Drive could not build %s report for site %s %s: %s', report_type, site.id, month, exc)
+        raise DriveError(f'לא ניתן להפיק את {REPORT_TITLES[report_type]} לחודש זה', 404) from exc
     output = BytesIO()
     workbook.save(output)
     return output.getvalue(), f"{REPORT_TITLES[report_type]} - {site.site_name} - {month_key(month)}.xlsx"
@@ -376,32 +413,32 @@ def _file_dict(item, names, current_user):
 
 def list_files(business_id, site_id, month, current_user):
     items = (
-        VaultFile.query
+        DriveFile.query
         .options(load_only(
-            VaultFile.id, VaultFile.file_name, VaultFile.content_type, VaultFile.size_bytes,
-            VaultFile.uploaded_by_user_id, VaultFile.created_at,
+            DriveFile.id, DriveFile.file_name, DriveFile.content_type, DriveFile.size_bytes,
+            DriveFile.uploaded_by_user_id, DriveFile.created_at,
         ))
         .filter_by(business_id=business_id, site_id=site_id, processing_month=month)
-        .order_by(VaultFile.created_at)
+        .order_by(DriveFile.created_at)
         .all()
     )
     names = _user_names([i.uploaded_by_user_id for i in items])
     return [_file_dict(i, names, current_user) for i in items]
 
 
-def add_file(business_id, site_id, month, user, file_name, content_type, data):
-    site = _site_or_404(business_id, site_id)
+def add_file(business_id, site_id, month, user, file_name, content_type, data, scope=FULL):
+    site = _site_or_404(business_id, site_id, scope)
     name = (file_name or '').strip().replace('/', '_').replace('\\', '_')
     if not name:
-        raise VaultError('לקובץ אין שם')
+        raise DriveError('לקובץ אין שם')
     ext = name.rsplit('.', 1)[-1].lower() if '.' in name else ''
     if ext not in FILE_EXTENSIONS:
-        raise VaultError(f'סוג קובץ לא נתמך. אפשר להעלות: {", ".join(sorted(FILE_EXTENSIONS))}')
+        raise DriveError(f'סוג קובץ לא נתמך. אפשר להעלות: {", ".join(sorted(FILE_EXTENSIONS))}')
     if not data:
-        raise VaultError('הקובץ ריק')
+        raise DriveError('הקובץ ריק')
     if len(data) > FILE_MAX_BYTES:
-        raise VaultError(f'הקובץ גדול מדי (עד {FILE_MAX_BYTES // (1024 * 1024)}MB)', 413)
-    item = VaultFile(
+        raise DriveError(f'הקובץ גדול מדי (עד {FILE_MAX_BYTES // (1024 * 1024)}MB)', 413)
+    item = DriveFile(
         business_id=business_id, site_id=site.id, processing_month=month, file_name=name,
         content_type=content_type or 'application/octet-stream', size_bytes=len(data), data=data,
         uploaded_by_user_id=user.id, created_at=utc_now(),
@@ -411,17 +448,17 @@ def add_file(business_id, site_id, month, user, file_name, content_type, data):
     return item
 
 
-def get_file(business_id, file_id):
-    item = VaultFile.query.filter_by(id=file_id, business_id=business_id).first()
-    if item is None:
-        raise VaultError('File not found', 404)
+def get_file(business_id, file_id, scope=FULL):
+    item = DriveFile.query.filter_by(id=file_id, business_id=business_id).first()
+    if item is None or not scope.allows(item.site_id):
+        raise DriveError('File not found', 404)
     return item
 
 
-def delete_file(business_id, file_id, user):
-    item = get_file(business_id, file_id)
+def delete_file(business_id, file_id, user, scope=FULL):
+    item = get_file(business_id, file_id, scope)
     if item.uploaded_by_user_id != user.id and user.role != 'ADMIN':
-        raise VaultError('אפשר למחוק רק קבצים שהעלית', 403)
+        raise DriveError('אפשר למחוק רק קבצים שהעלית', 403)
     db.session.delete(item)
     db.session.commit()
 
@@ -459,15 +496,15 @@ def _card_entry_name(card, file, prefix):
     return f"{prefix}_{card.created_at.strftime('%Y-%m-%d')}_{str(card.id)[:8]}.{ext}"
 
 
-def site_month_zip(business_id, site_id, month):
-    """<site>_<month>/reports/*.xlsx, work_cards/<employee>/*, files/*."""
-    site = _site_or_404(business_id, site_id)
+def site_month_zip(business_id, site_id, month, scope=FULL):
+    """<site>_<month>/reports/*.xlsx (when allowed), work_cards/<employee>/*, files/*."""
+    site = _site_or_404(business_id, site_id, scope)
     root = f"{_zip_label(site.site_name, str(site.id))}_{month_key(month)}"
     out = _ZipWriter()
-    for report_type in REPORT_TYPES:
+    for report_type in (REPORT_TYPES if scope.reports else ()):
         try:
-            data, filename = build_report(business_id, site.id, month, report_type)
-        except VaultError:
+            data, filename = build_report(business_id, site.id, month, report_type, scope)
+        except DriveError:
             continue
         out.add(f'{root}/reports/{filename}', data)
     rows = (
@@ -486,14 +523,14 @@ def site_month_zip(business_id, site_id, month):
             _zip_label(f'{employee.full_name}_{employee.passport_id or ""}', str(employee.id)) if employee else 'unassigned'
         )
         out.add(f'{root}/work_cards/{folder}/{_card_entry_name(card, file, folder)}', file.image_bytes)
-    for item in VaultFile.query.filter_by(business_id=business_id, site_id=site.id, processing_month=month).all():
+    for item in DriveFile.query.filter_by(business_id=business_id, site_id=site.id, processing_month=month).all():
         out.add(f'{root}/files/{item.file_name}', item.data)
     return out.close(), f"{root}.zip"
 
 
-def employee_month_zip(business_id, employee_id, month):
+def employee_month_zip(business_id, employee_id, month, scope=FULL):
     """<employee>_<month>/<site>_<date>_<id>.<ext> for each of the month's cards."""
-    employee = _employee_or_404(business_id, employee_id)
+    employee = _employee_or_404(business_id, employee_id, scope)
     root = f"{_zip_label(employee.full_name, str(employee.id))}_{month_key(month)}"
     rows = (
         db.session.query(WorkCard, WorkCardFile)
@@ -502,11 +539,12 @@ def employee_month_zip(business_id, employee_id, month):
         .filter(
             WorkCard.business_id == business_id, WorkCard.employee_id == employee.id,
             WorkCard.processing_month == month, WorkCard.review_status.notin_(HIDDEN_CARD_STATUSES),
+            *scope.card_filter(),
         )
         .all()
     )
     if not rows:
-        raise VaultError('אין כרטיסי עבודה בתיקייה', 404)
+        raise DriveError('אין כרטיסי עבודה בתיקייה', 404)
     out = _ZipWriter()
     for card, file in rows:
         prefix = _zip_label(card.site.site_name, 'site') if card.site else 'no_site'

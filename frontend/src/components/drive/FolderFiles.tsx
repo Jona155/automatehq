@@ -1,13 +1,13 @@
 import { useRef, useState } from 'react';
 import {
-  deleteVaultFile,
-  downloadVaultFile,
+  deleteDriveFile,
+  downloadDriveFile,
   uploadSiteFile,
-  vaultErrorMessage,
-  type VaultFile,
-} from '../../api/vault';
+  driveErrorMessage,
+  type DriveFile,
+} from '../../api/drive';
 import { downloadBlobFile } from '../../utils/fileDownload';
-import { formatDateTime, formatSize } from './VaultParts';
+import { formatDateTime, formatSize } from './DriveParts';
 
 const ACCEPT = '.xlsx,.xls,.xlsm,.csv,.pdf,.doc,.docx,.txt,.png,.jpg,.jpeg,.zip';
 
@@ -29,8 +29,8 @@ interface FolderFilesProps {
   siteId: string;
   /** 'YYYY-MM' */
   month: string;
-  files: VaultFile[];
-  onChange: (files: VaultFile[]) => void;
+  files: DriveFile[];
+  onChange: (files: DriveFile[]) => void;
   onNotice: (message: string, type: 'success' | 'error' | 'info') => void;
 }
 
@@ -40,18 +40,18 @@ export default function FolderFiles({ siteId, month, files, onChange, onNotice }
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const update = (next: VaultFile[]) => onChange(next);
+  const update = (next: DriveFile[]) => onChange(next);
 
   const upload = async (list: FileList | File[]) => {
     const items = Array.from(list);
     if (!items.length) return;
     setUploading(items.length);
-    let latest: VaultFile[] | null = null;
+    let latest: DriveFile[] | null = null;
     for (const file of items) {
       try {
         latest = await uploadSiteFile(siteId, month, file);
       } catch (err) {
-        onNotice(`${file.name}: ${await vaultErrorMessage(err, 'ההעלאה נכשלה')}`, 'error');
+        onNotice(`${file.name}: ${await driveErrorMessage(err, 'ההעלאה נכשלה')}`, 'error');
       }
       setUploading((n) => n - 1);
     }
@@ -61,21 +61,21 @@ export default function FolderFiles({ siteId, month, files, onChange, onNotice }
     }
   };
 
-  const download = async (file: VaultFile) => {
+  const download = async (file: DriveFile) => {
     try {
-      downloadBlobFile(await downloadVaultFile(file.id), file.file_name);
+      downloadBlobFile(await downloadDriveFile(file.id), file.file_name);
     } catch (err) {
-      onNotice(await vaultErrorMessage(err, 'ההורדה נכשלה'), 'error');
+      onNotice(await driveErrorMessage(err, 'ההורדה נכשלה'), 'error');
     }
   };
 
-  const remove = async (file: VaultFile) => {
+  const remove = async (file: DriveFile) => {
     if (!window.confirm(`למחוק את ${file.file_name}?`)) return;
     try {
-      await deleteVaultFile(file.id);
+      await deleteDriveFile(file.id);
       update(files.filter((f) => f.id !== file.id));
     } catch (err) {
-      onNotice(await vaultErrorMessage(err, 'המחיקה נכשלה'), 'error');
+      onNotice(await driveErrorMessage(err, 'המחיקה נכשלה'), 'error');
     }
   };
 
