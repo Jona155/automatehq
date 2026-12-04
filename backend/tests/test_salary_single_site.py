@@ -258,6 +258,26 @@ class SalarySingleSiteTests(unittest.TestCase):
         self.assertNotIn('Dana', self._names(self._salary('B', include_inactive=False)['B']))
         self.assertIn('Dana', self._names(self._salary('B', include_inactive=True)['B']))
 
+    def test_inactive_employee_with_nothing_reported_is_left_out(self):
+        # Gil has no card; Lea's only card is not approved.
+        self.emp['Gil'].is_active = False
+        self.emp['Lea'].is_active = False
+        db.session.commit()
+        self.assertNotIn('Gil', self._names(self._salary(include_inactive=True)['N']))
+        self.assertIn('Lea', self._names(self._salary(include_inactive=True)['B']))
+        approved = self._salary(approved_only=True, include_inactive=True)
+        self.assertNotIn('Lea', self._names(approved['N']) + self._names(approved['B']))
+
+    def test_inactive_employee_with_only_a_blank_card_is_left_out(self):
+        self.emp['Hen'].is_active = False
+        card = WorkCard(business_id=self.business_id, site_id=self.a.id, employee_id=self.emp['Hen'].id,
+                        processing_month=MONTH_DATE, source='ADMIN_SINGLE', review_status='APPROVED')
+        db.session.add(card)
+        db.session.flush()
+        db.session.add(WorkCardDayEntry(work_card_id=card.id, day_of_month=4, source='EXTRACTED', is_valid=True))
+        db.session.commit()
+        self.assertNotIn('Hen', self._names(self._salary(include_inactive=True)['A']))
+
     def test_approved_only_reads_approved_cards_only(self):
         salary = self._salary(approved_only=True)
         # Lea's only card is not approved: without it she has no real-site day.

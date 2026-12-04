@@ -800,6 +800,15 @@ def without_site_ids(business_id):
     }
 
 
+def _has_reported_day(entries, days_in_month):
+    """Whether any day of the month holds hours or a status."""
+    return any(
+        (bool(entry.day_status) or entry.total_hours is not None)
+        and 1 <= entry.day_of_month <= days_in_month
+        for entry in entries
+    )
+
+
 def _salary_site_id(home_site_id, card_site_id, entries, days_in_month, no_site_ids):
     """The one site whose Salary report lists the employee.
 
@@ -833,6 +842,9 @@ def load_salary_matrix_for_sites(site_ids, processing_month, approved_only, incl
 
     The card read per employee is the one the Summary report reads (approved
     first, then the newest), so the two reports always show the same values.
+
+    With ``include_inactive``, a deactivated employee is listed only when they
+    have a reported day this month; without it, never.
 
     Each site's data also carries ``day_sites`` {employee: {day: site id}}: the
     site every reported day counts toward in the Summary report.
@@ -914,6 +926,11 @@ def load_salary_matrix_for_sites(site_ids, processing_month, approved_only, incl
             entries, days_in_month, no_site_ids,
         )
         if salary_site_id not in target_site_ids:
+            continue
+        if not employee.is_active and not _has_reported_day(entries, days_in_month):
+            # A deactivated employee is listed only for a month they have
+            # something reported in (their last month). Otherwise a stale record
+            # (e.g. the old passport of a renewed one) keeps an empty row forever.
             continue
         site_data = site_results[salary_site_id]
         site_data['employees'].append(employee)
