@@ -589,7 +589,10 @@ def get_hours_matrix(site_id):
 
 @sites_bp.route('/<uuid:site_id>/summary/export', methods=['GET'])
 @token_required
-@role_required('ADMIN')
+# Downloading one site's report is reading it, so it follows the report
+# editor's view permission (REPORT_VIEW_ROLES). Writing stays admin-only, and
+# so do the all-sites batches and the email/WhatsApp sends below.
+@role_required('ADMIN', 'OPERATOR_MANAGER')
 def export_monthly_summary(site_id):
     """Export monthly summary matrix as a CSV file."""
     site = repo.get_by_id(site_id)
@@ -926,7 +929,8 @@ def export_monthly_summary_batch():
 
 @sites_bp.route('/<uuid:site_id>/salary-template/export', methods=['GET'])
 @token_required
-@role_required('ADMIN')
+# Read-only download, like the summary export above.
+@role_required('ADMIN', 'OPERATOR_MANAGER')
 def export_salary_template_site(site_id):
     """Export salary template workbook for a single site."""
     site = repo.get_by_id(site_id)

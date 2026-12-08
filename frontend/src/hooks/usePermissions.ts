@@ -27,5 +27,8 @@ export function usePermissions() {
     canImportEmployees: isAdmin,
     canManageAccessLinks: isAdmin || isOperatorManager,
     canTriggerExtraction: isAdmin,
+    // Monthly reports (preview + editor): an operator manager may look, not change.
+    canViewReports: isAdmin || isOperatorManager,
+    canEditReports: isAdmin,
   };
 }

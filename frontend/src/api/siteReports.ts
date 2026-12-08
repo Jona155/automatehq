@@ -101,6 +101,12 @@ export interface SiteReportPayload {
   /** Move response only: how many days changed site, and how many had nothing to move. */
   moved_days?: number;
   skipped_days?: number;
+  /**
+   * Whether this user may change the report (GET only; absent on a save or move
+   * response, which only an editor can reach anyway). False for an operator
+   * manager, who sees the report read-only.
+   */
+  can_edit?: boolean;
 }
 
 export interface ReportCellChange {

@@ -6,6 +6,12 @@ employee's work card day entries (see
 ``services/sites/report_adjustments_service.py``), so the review screen,
 analytics, the missing-cards view and every report export show the same data.
 
+Who may do what:
+  * ``ADMIN`` reads and writes.
+  * ``OPERATOR_MANAGER`` reads only: the preview loads, every write returns 403.
+    The payload says so in ``can_edit``, which the editor uses to drop its
+    editing controls; the check that matters is the one on each write route.
+
 Shares the ``/api/sites`` prefix with the sites blueprint.
 """
 import logging
@@ -24,6 +30,10 @@ logger = logging.getLogger(__name__)
 
 site_reports_bp = Blueprint('site_reports', __name__, url_prefix='/api/sites')
 site_repo = SiteRepository()
+
+# Reading a report and changing one are separate permissions.
+REPORT_VIEW_ROLES = ('ADMIN', 'OPERATOR_MANAGER')
+REPORT_EDIT_ROLES = ('ADMIN',)
 
 
 def _disabled_response():
@@ -54,7 +64,7 @@ def report_editor_status():
 
 @site_reports_bp.route('/<uuid:site_id>/reports/<report_type>', methods=['GET'])
 @token_required
-@role_required('ADMIN')
+@role_required(*REPORT_VIEW_ROLES)
 def get_site_report(site_id, report_type):
     if not svc.is_enabled():
         return _disabled_response()
@@ -72,12 +82,13 @@ def get_site_report(site_id, report_type):
     except Exception as e:
         logger.exception("Failed to build report preview for site %s", site_id)
         return api_response(status_code=500, message="שגיאה בטעינת הדוח", error=str(e))
+    payload['can_edit'] = g.current_user.role in REPORT_EDIT_ROLES
     return api_response(data=payload)
 
 
 @site_reports_bp.route('/<uuid:site_id>/reports/<report_type>', methods=['PUT'])
 @token_required
-@role_required('ADMIN')
+@role_required(*REPORT_EDIT_ROLES)
 def save_site_report(site_id, report_type):
     if not svc.is_enabled():
         return _disabled_response()
@@ -148,7 +159,7 @@ def save_site_report(site_id, report_type):
 
 @site_reports_bp.route('/<uuid:site_id>/reports/<report_type>/move-days', methods=['POST'])
 @token_required
-@role_required('ADMIN')
+@role_required(*REPORT_EDIT_ROLES)
 def move_site_report_days(site_id, report_type):
     """Change which site employee-days count toward (hours and status are kept).
 
@@ -213,7 +224,7 @@ def move_site_report_days(site_id, report_type):
 
 @site_reports_bp.route('/<uuid:site_id>/reports/<report_type>/approve-employee', methods=['POST'])
 @token_required
-@role_required('ADMIN')
+@role_required(*REPORT_EDIT_ROLES)
 def approve_report_employee(site_id, report_type):
     """Approve an employee's month exactly as the report shows it.
 

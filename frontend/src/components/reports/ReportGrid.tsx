@@ -54,6 +54,11 @@ interface ReportGridProps {
   autoFitKey?: string;
   /** Placeholder text of cells a fill should leave alone (e.g. Saturdays). */
   fillSkipText?: string;
+  /**
+   * Look, don't touch: selecting, navigating, copying and resizing columns all
+   * still work; nothing that would produce an edit does.
+   */
+  readOnly?: boolean;
 }
 
 interface CellRange {
@@ -260,7 +265,7 @@ const GridRow = memo(function GridRow({
 export default function ReportGrid({
   rowCount, colCount, cells, colWidths, stickyRows, fullWidthFromRow,
   selection, onSelectionChange, onEdit, onUndo, onRedo, onNotice,
-  storageKey, autoFitKey, fillSkipText,
+  storageKey, autoFitKey, fillSkipText, readOnly = false,
 }: ReportGridProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [editing, setEditing] = useState<{ row: number; col: number; text: string } | null>(null);
@@ -360,6 +365,7 @@ export default function ReportGrid({
 
   /** Repeats the `source` block over the rest of `target` (which contains it). */
   const applyFill = useCallback((source: CellRange, target: CellRange) => {
+    if (readOnly) return;
     const height = source.maxRow - source.minRow + 1;
     const width = source.maxCol - source.minCol + 1;
     const edits: GridEdit[] = [];
@@ -386,7 +392,7 @@ export default function ReportGrid({
       anchor: { row: target.minRow, col: target.minCol },
       focus: { row: target.maxRow, col: target.maxCol },
     });
-  }, [cells, fillSkipText, onEdit, onNotice, onSelectionChange]);
+  }, [cells, fillSkipText, onEdit, onNotice, onSelectionChange, readOnly]);
 
   const fillWithKeyboard = useCallback((direction: 'down' | 'across') => {
     if (!range) return;
@@ -411,7 +417,7 @@ export default function ReportGrid({
   applyFillRef.current = applyFill;
 
   const handleFillStart = useCallback(() => {
-    if (!range || editingRef.current) return;
+    if (readOnly || !range || editingRef.current) return;
     setFillDrag({ source: range, target: range });
     containerRef.current?.focus();
     const onUp = () => {
@@ -421,7 +427,7 @@ export default function ReportGrid({
       if (drag && !sameRange(drag.source, drag.target)) applyFillRef.current(drag.source, drag.target);
     };
     window.addEventListener('mouseup', onUp);
-  }, [range]);
+  }, [range, readOnly]);
 
   /** Extends the dragged fill along whichever axis the pointer moved further. */
   const extendFill = useCallback((row: number, col: number) => {
@@ -441,11 +447,12 @@ export default function ReportGrid({
   }, [lastGridRow]);
 
   const startEditing = useCallback((row: number, col: number, initial?: string) => {
+    if (readOnly) return false;
     const cell = cells.get(posKey(row, col));
     if (!cell?.editable) return false;
     setEditing({ row, col, text: initial ?? cell.text });
     return true;
-  }, [cells]);
+  }, [cells, readOnly]);
 
   const commitEditing = useCallback(() => {
     const current = editingRef.current;
@@ -524,6 +531,7 @@ export default function ReportGrid({
     if (hasModifier && !event.shiftKey && !event.altKey && (event.code === 'KeyD' || event.code === 'KeyR')) {
       // Ctrl+D fills down, Ctrl+R fills across to the following columns.
       event.preventDefault();
+      if (readOnly) return;
       fillWithKeyboard(event.code === 'KeyD' ? 'down' : 'across');
       return;
     }
@@ -551,7 +559,7 @@ export default function ReportGrid({
     }
     if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
-      if (!range) return;
+      if (readOnly || !range) return;
       const edits: GridEdit[] = [];
       for (let r = range.minRow; r <= range.maxRow; r += 1) {
         for (let c = range.minCol; c <= range.maxCol; c += 1) {
@@ -582,6 +590,7 @@ export default function ReportGrid({
   const handlePaste = (event: ClipboardEvent<HTMLDivElement>) => {
     if (editingRef.current || !range) return;
     event.preventDefault();
+    if (readOnly) return;
     const text = event.clipboardData.getData('text/plain');
     if (text === '') return;
     const rows = text.replace(/\r/g, '').split('\n');
@@ -621,7 +630,7 @@ export default function ReportGrid({
     const rowTouchesSelection = Boolean(range && row >= range.minRow && row <= range.maxRow);
     const preview = fillDrag && row >= fillDrag.target.minRow && row <= fillDrag.target.maxRow ? fillDrag.target : null;
     const showHandle = Boolean(
-      range && !fillDrag && !editing && row === range.maxRow
+      !readOnly && range && !fillDrag && !editing && row === range.maxRow
       && cells.get(posKey(range.maxRow, range.maxCol))?.editable,
     );
     rows.push(

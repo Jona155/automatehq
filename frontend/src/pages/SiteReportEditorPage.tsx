@@ -32,6 +32,7 @@ import Modal from '../components/Modal';
 import MonthPicker from '../components/MonthPicker';
 import { useAuth } from '../context/AuthContext';
 import { useNavigationGuard } from '../hooks/useNavigationGuard';
+import { usePermissions } from '../hooks/usePermissions';
 import { useToast } from '../hooks/useToast';
 import type { Site } from '../types';
 import { downloadBlobFile } from '../utils/fileDownload';
@@ -105,6 +106,7 @@ export default function SiteReportEditorPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { canEditReports } = usePermissions();
   const { showToast, ToastContainer } = useToast();
 
   const reportType: ReportType = searchParams.get('type') === 'salary' ? 'salary' : 'summary';
@@ -322,6 +324,14 @@ export default function SiteReportEditorPage() {
     }
     return { cells, errors };
   }, [payload, cellDrafts, noteDrafts, serverErrors, lookups, statusLabels, savedDayValue]);
+
+  /**
+   * Operator managers open the report to read it. The server is what actually
+   * refuses their writes (it sends ``can_edit`` with the report); the role is
+   * what we go by until the report has loaded, and the page simply leaves out
+   * every control that would produce an edit.
+   */
+  const readOnly = !(payload ? payload.can_edit !== false : canEditReports);
 
   const isDirty = Object.keys(cellDrafts).length > 0 || Object.keys(noteDrafts).length > 0;
   const errorKeys = Object.keys(view.errors);
@@ -749,7 +759,7 @@ export default function SiteReportEditorPage() {
     refocusGrid();
   };
 
-  const showPopover = loadState === 'ready' && Boolean(payload) && popoverTargets.length > 0 && (autoPopover || popoverRequested) && !popoverClosed && !gridDragging && !pendingLeave;
+  const showPopover = !readOnly && loadState === 'ready' && Boolean(payload) && popoverTargets.length > 0 && (autoPopover || popoverRequested) && !popoverClosed && !gridDragging && !pendingLeave;
 
   // --- work card images (side pane + viewer tab) ---
 
@@ -918,15 +928,27 @@ export default function SiteReportEditorPage() {
 
         {/* Actions (pushed to the far end; stays there when the header wraps) */}
         <div className="ms-auto flex items-center gap-2 shrink-0">
-          <span
-            data-testid="save-status"
-            data-status={saveStatus}
-            className={`inline-flex items-center gap-1 px-2.5 h-7 rounded-full border text-xs font-semibold whitespace-nowrap ${statusChip.className}`}
-          >
-            <span className={`material-symbols-outlined text-[16px] ${saveStatus === 'saving' ? 'animate-spin' : ''}`}>{statusChip.icon}</span>
-            {statusChip.label}
-          </span>
+          {readOnly ? (
+            <span
+              data-testid="read-only-status"
+              title="לתפקיד שלך יש הרשאת צפייה בדוח. העריכה שמורה למנהלי מערכת."
+              className="inline-flex items-center gap-1 px-2.5 h-7 rounded-full border text-xs font-semibold whitespace-nowrap bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:border-slate-600"
+            >
+              <span className="material-symbols-outlined text-[16px]">visibility</span>
+              צפייה בלבד
+            </span>
+          ) : (
+            <span
+              data-testid="save-status"
+              data-status={saveStatus}
+              className={`inline-flex items-center gap-1 px-2.5 h-7 rounded-full border text-xs font-semibold whitespace-nowrap ${statusChip.className}`}
+            >
+              <span className={`material-symbols-outlined text-[16px] ${saveStatus === 'saving' ? 'animate-spin' : ''}`}>{statusChip.icon}</span>
+              {statusChip.label}
+            </span>
+          )}
 
+          {!readOnly && (
           <div className="inline-flex items-center">
             <button onClick={undo} disabled={!history.past.length} title="בטל (Ctrl+Z)" className="w-9 h-9 grid place-items-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-30 disabled:hover:bg-transparent text-slate-600 dark:text-slate-300">
               <span className="material-symbols-outlined text-[20px]">undo</span>
@@ -935,6 +957,7 @@ export default function SiteReportEditorPage() {
               <span className="material-symbols-outlined text-[20px]">redo</span>
             </button>
           </div>
+          )}
 
           <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700">
             <button
@@ -980,6 +1003,7 @@ export default function SiteReportEditorPage() {
             <span className="text-[10px] font-bold text-slate-400 border border-slate-200 dark:border-slate-600 rounded px-1 leading-4">XLSX</span>
           </button>
 
+          {!readOnly && (
           <button
             data-testid="save-button"
             onClick={() => { void save(); }}
@@ -989,6 +1013,7 @@ export default function SiteReportEditorPage() {
             <span className="material-symbols-outlined text-[18px]">save</span>
             {saveStatus === 'failed' ? 'נסה לשמור שוב' : 'שמירה'}
           </button>
+          )}
         </div>
       </div>
 
@@ -1062,12 +1087,17 @@ export default function SiteReportEditorPage() {
             <>
               <div className="shrink-0 flex flex-wrap items-center gap-x-4 gap-y-1 pb-2 text-xs text-slate-600 dark:text-slate-300">
                 <span className="font-semibold">{payload.model.sheet_title}</span>
-                <span className="inline-flex items-center gap-1"><i className="w-3 h-3 rounded-sm border border-slate-300 bg-white" /> ניתן לעריכה</span>
+                {!readOnly && (
+                  <span className="inline-flex items-center gap-1"><i className="w-3 h-3 rounded-sm border border-slate-300 bg-white" /> ניתן לעריכה</span>
+                )}
                 <span className="inline-flex items-center gap-1"><i className="w-3 h-3 rounded-sm border border-slate-300 bg-indigo-100" /> מחושב</span>
                 <span className="inline-flex items-center gap-1"><i className="w-3 h-3 rounded-sm border border-slate-300 bg-slate-100" /> מוגן</span>
-                <span className="inline-flex items-center gap-1"><i className="w-3 h-3 rounded-sm border border-slate-300 bg-amber-100" /> טרם נשמר</span>
+                {!readOnly && (
+                  <span className="inline-flex items-center gap-1"><i className="w-3 h-3 rounded-sm border border-slate-300 bg-amber-100" /> טרם נשמר</span>
+                )}
                 <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-full bg-sky-500" /> תוקן בדוח</span>
                 <span className="inline-flex items-center gap-1"><i className="w-0 h-0 border-t-[7px] border-t-rose-500 border-r-[7px] border-r-transparent" /> הערה</span>
+                {!readOnly && (
                 <label
                   className="ms-auto inline-flex items-center gap-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 font-medium cursor-pointer"
                   title="כשהאפשרות כבויה, חלונית העריכה לא נפתחת בכל בחירה. אפשר לפתוח אותה בכפתור 'עריכה' שליד הערך."
@@ -1081,9 +1111,10 @@ export default function SiteReportEditorPage() {
                   />
                   חלונית עריכה ליד התא
                 </label>
+                )}
                 {reportType === 'summary' && (
                   <label
-                    className={`inline-flex items-center gap-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 font-medium ${payload.has_other_site_days ? 'cursor-pointer' : 'opacity-50'}`}
+                    className={`${readOnly ? 'ms-auto ' : ''}inline-flex items-center gap-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 font-medium ${payload.has_other_site_days ? 'cursor-pointer' : 'opacity-50'}`}
                     title={payload.has_other_site_days
                       ? 'מציג את שם האתר האחר בתצוגה ובקובץ שיורד מכאן'
                       : 'אין בדוח זה עובדים שעבדו באתר אחר בחודש זה'}
@@ -1123,7 +1154,17 @@ export default function SiteReportEditorPage() {
                     {selectedRangeSize > 1 && (
                       <span className="shrink-0 text-xs text-slate-400 pt-0.5">{selectedRangeSize} תאים נבחרו</span>
                     )}
-                    {!autoPopover && popoverTargets.length > 0 && !showPopover && (
+                    {readOnly && selectedNote && (
+                      <span
+                        data-testid="value-bar-note"
+                        title={selectedNote}
+                        className="shrink-0 max-w-[30%] truncate inline-flex items-center gap-1 rounded-md bg-rose-50 text-rose-900 border border-rose-200 px-2 py-0.5 text-xs"
+                      >
+                        <span className="material-symbols-outlined text-[14px]">sticky_note_2</span>
+                        {selectedNote}
+                      </span>
+                    )}
+                    {!readOnly && !autoPopover && popoverTargets.length > 0 && !showPopover && (
                       <button
                         type="button"
                         data-testid="open-popover"
@@ -1158,6 +1199,7 @@ export default function SiteReportEditorPage() {
                   onUndo={undo}
                   onRedo={redo}
                   onNotice={(message) => showToast(message, 'info')}
+                  readOnly={readOnly}
                   storageKey={`report-editor-widths:${reportType}:${siteId}`}
                   autoFitKey={`${payload.site.id}|${reportType}|${payload.processing_month}|${payload.revision}|${payload.show_other_site_names}`}
                   fillSkipText={SATURDAY_LABEL}
@@ -1180,7 +1222,7 @@ export default function SiteReportEditorPage() {
             popOutHref={popOutHref}
             popOutTarget={popOutTarget}
             onClose={toggleCards}
-            actionsFor={cardActionsFor}
+            actionsFor={readOnly ? undefined : cardActionsFor}
           />
         )}
 
