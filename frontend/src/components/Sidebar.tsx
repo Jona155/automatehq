@@ -169,7 +169,7 @@ function SectionHeader({ title, open, onToggle }: SectionHeaderProps) {
 export default function Sidebar() {
   const { logout, business, selectedBusiness, user } = useAuth();
   const { collapsed, toggle } = useSidebar();
-  const { isAdmin, isApplicationManager, isOperatorManager, isFieldManager, isAccountant } = usePermissions();
+  const { isAdmin, isApplicationManager, isOperatorManager, isFieldManager, isAccountant, canViewReports } = usePermissions();
   const drive = useDrive();
   const location = useLocation();
 
@@ -211,7 +211,8 @@ export default function Sidebar() {
       label: 'אתרים ודוחות',
       items: [
         { to: `${base}/sites`, icon: 'apartment', label: 'אתרים', active: onReportsRoute ? false : undefined },
-        ...(isAdmin && reportEditorEnabled
+        // Operator managers get here too — the screen opens read-only for them.
+        ...(canViewReports && reportEditorEnabled
           ? [{ to: `${base}/reports`, icon: 'table_view', label: 'דוחות חודשיים', active: onReportsRoute }]
           : []),
       ],

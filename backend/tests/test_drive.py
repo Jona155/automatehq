@@ -26,6 +26,13 @@ PNG = b'\x89PNG\r\n\x1a\nfake-image-bytes'
 FEB, MAR = date(2026, 2, 1), date(2026, 3, 1)
 
 
+def _sheet_values(xlsx_bytes):
+    """Every cell of a generated report, for comparing two downloads (their raw
+    bytes differ by the build timestamp the workbook carries)."""
+    sheet = load_workbook(BytesIO(xlsx_bytes)).active
+    return [[cell.value for cell in row] for row in sheet.iter_rows()]
+
+
 class DriveTests(unittest.TestCase):
     def setUp(self):
         self.env = patch.dict(os.environ, {'DRIVE_ENABLED': 'true'})
@@ -140,33 +147,49 @@ class DriveTests(unittest.TestCase):
         self.assertEqual(self._get('/sites', 'app_manager').status_code, 403)
         self.assertFalse(self._data('/status', 'app_manager')['can_view'])
 
-    # --- operator manager: every site, view only, no reports ---
+    # --- operator manager: every site, reports included, view only ---
 
     def test_operator_manager_views_every_site_read_only(self):
         status = self._data('/status', 'operator')
         self.assertTrue(status['can_view'])
         self.assertFalse(status['can_edit'])
-        self.assertFalse(status['can_see_reports'])
         self.assertTrue(self._data('/status', 'admin')['can_edit'])
         names = {s['name'] for s in self._data('/sites', 'operator')}
         self.assertIn(self.site.site_name, names)
         self.assertIn(self.site_b.site_name, names)
         self.assertEqual(self._get(f'/cards/{self.alice_mar_b.id}/file', 'operator').data, PNG)
-        self.assertEqual(self._get(f'/sites/{self.site.id}/months/2026-02/reports/summary', 'operator').status_code, 403)
 
         admin_file = self._upload('admin').get_json()['data'][0]
         folder = self._data(f'/sites/{self.site.id}/months/2026-02', 'operator')
-        self.assertEqual(folder['reports'], [])
         self.assertFalse(folder['files'][0]['can_delete'])
         self.assertEqual(self._get(f"/files/{admin_file['id']}/download", 'operator').data, b'xlsx-bytes')
-        names = zipfile.ZipFile(BytesIO(self._get(f'/sites/{self.site.id}/months/2026-02/zip', 'operator').data)).namelist()
-        self.assertFalse(any('/reports/' in n for n in names), names)
 
         self.assertEqual(self._upload('operator').status_code, 403)
         self.assertEqual(
             self.client.delete(f"/api/drive/files/{admin_file['id']}", headers=self.headers['operator']).status_code, 403,
         )
         self.assertEqual(DriveFile.query.filter_by(business_id=self.business_id).count(), 1)
+
+    def test_operator_manager_reads_the_same_reports_as_an_admin(self):
+        # Reading a report is allowed on the reports screen, so the drive shows
+        # the same ones — byte for byte, since both build the live export.
+        self.assertTrue(self._data('/status', 'operator')['can_see_reports'])
+        self.assertEqual(
+            self._data(f'/sites/{self.site.id}/months/2026-02', 'operator')['reports'],
+            self._data(f'/sites/{self.site.id}/months/2026-02', 'admin')['reports'],
+        )
+        for report_type in ('summary', 'salary'):
+            path = f'/sites/{self.site.id}/months/2026-02/reports/{report_type}'
+            as_operator = self._get(path, 'operator')
+            self.assertEqual(as_operator.status_code, 200, report_type)
+            # The files carry their build time, so compare what is in the sheet.
+            self.assertEqual(_sheet_values(as_operator.data), _sheet_values(self._get(path, 'admin').data),
+                             report_type)
+
+        operator_zip = zipfile.ZipFile(BytesIO(self._get(f'/sites/{self.site.id}/months/2026-02/zip', 'operator').data))
+        admin_zip = zipfile.ZipFile(BytesIO(self._get(f'/sites/{self.site.id}/months/2026-02/zip', 'admin').data))
+        self.assertTrue(any('/reports/' in n for n in operator_zip.namelist()), operator_zip.namelist())
+        self.assertEqual(operator_zip.namelist(), admin_zip.namelist())
 
     # --- field manager: own sites only, no reports ---
 

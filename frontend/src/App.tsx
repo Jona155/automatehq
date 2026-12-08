@@ -31,6 +31,9 @@ import StarterLayout from './components/StarterLayout';
 import StarterBusinessesPage from './pages/StarterBusinessesPage';
 import DrivePage from './pages/DrivePage';
 
+/** Roles that reach the monthly report screens besides ADMIN (read-only there). */
+const REPORT_VIEWER_ROLES = ['OPERATOR_MANAGER'] as const;
+
 function App() {
   return (
     <AuthProvider>
@@ -52,7 +55,9 @@ function App() {
             {/* Business-scoped routes */}
             <Route element={<TenantGuard />}>
               {/* Full-window work card viewer, opened in its own tab from the report editor */}
-              <Route path="/:businessCode/sites/:siteId/reports/cards" element={<ReportCardsViewerPage />} />
+              <Route element={<AdminRoute allowRoles={REPORT_VIEWER_ROLES} />}>
+                <Route path="/:businessCode/sites/:siteId/reports/cards" element={<ReportCardsViewerPage />} />
+              </Route>
               <Route element={<Layout />}>
                 <Route path="/:businessCode/drive" element={<DrivePage />} />
                 <Route path="/:businessCode/dashboard" element={<DashboardPage />} />
@@ -64,8 +69,12 @@ function App() {
                 <Route path="/:businessCode/contractors" element={<ContractorsPage />} />
                 <Route path="/:businessCode/sites/:siteId" element={<SiteDetailsPage />} />
                 <Route path="/:businessCode/sites/:siteId/review" element={<SiteReviewPage />} />
-                <Route path="/:businessCode/sites/:siteId/reports" element={<SiteReportEditorPage />} />
-                <Route path="/:businessCode/reports" element={<ReportsLandingPage />} />
+                {/* Monthly reports: admins edit, operator managers only look (the
+                    server enforces the same split). */}
+                <Route element={<AdminRoute allowRoles={REPORT_VIEWER_ROLES} />}>
+                  <Route path="/:businessCode/sites/:siteId/reports" element={<SiteReportEditorPage />} />
+                  <Route path="/:businessCode/reports" element={<ReportsLandingPage />} />
+                </Route>
                 <Route path="/:businessCode/missing-work-cards" element={<MissingWorkCardsPage />} />
                 <Route path="/:businessCode/absences" element={<AbsencesPage />} />
                 <Route path="/:businessCode/unassigned-work-cards" element={<UnassignedWorkCardsPage />} />

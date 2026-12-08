@@ -29,7 +29,7 @@ type TabType = 'employees' | 'review' | 'summary';
 export default function SiteDetailsPage() {
   const { siteId } = useParams<{ businessCode: string; siteId: string }>();
   const { isAuthenticated, user } = useAuth();
-  const { isAdmin } = usePermissions();
+  const { isAdmin, canViewReports } = usePermissions();
   const reportEditorEnabled = useReportEditorEnabled();
   const [searchParams, setSearchParams] = useSearchParams();
   const [site, setSite] = useState<Site | null>(null);
@@ -406,7 +406,7 @@ export default function SiteDetailsPage() {
             <span className="material-symbols-outlined text-lg">cloud_upload</span>
             <span>{"\u05d4\u05e2\u05dc\u05d0\u05d4 \u05de\u05e8\u05d5\u05d1\u05d4"}</span>
           </button>
-          {isAdmin && reportEditorEnabled && (
+          {canViewReports && reportEditorEnabled && (
             <button
               data-testid="open-report-editor"
               onClick={() => navigate(`/${user?.business?.code}/sites/${siteId}/reports?type=summary&month=${selectedMonth}`)}

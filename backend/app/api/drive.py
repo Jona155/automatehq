@@ -8,10 +8,12 @@ Who sees what:
     ``ACCOUNTANT`` role can reach this blueprint and ``/api/auth`` only (see
     ``auth_utils.token_required``).
   * FIELD_MANAGER — only their own sites (``Site.field_manager_id``), and the
-    employees and cards of those sites; no reports (they are admin-only
-    everywhere else too).
-  * OPERATOR_MANAGER — every site, view only: browse and download cards,
-    files and ZIPs, but no uploads or deletes, and no reports.
+    employees and cards of those sites; no reports.
+  * OPERATOR_MANAGER — every site, view only: browse and download reports,
+    cards, files and ZIPs, but no uploads or deletes. Reports are theirs to
+    read here because they are theirs to read on the reports screen too (see
+    ``api/site_reports.REPORT_VIEW_ROLES``); what they may not do, there or
+    here, is change anything.
 """
 import logging
 from functools import wraps
@@ -29,7 +31,7 @@ logger = logging.getLogger(__name__)
 drive_bp = Blueprint('drive', __name__, url_prefix='/api/drive')
 
 DRIVE_ROLES = ('ADMIN', 'ACCOUNTANT', 'FIELD_MANAGER', 'OPERATOR_MANAGER')
-NO_REPORT_ROLES = ('FIELD_MANAGER', 'OPERATOR_MANAGER')
+NO_REPORT_ROLES = ('FIELD_MANAGER',)
 READ_ONLY_ROLES = ('OPERATOR_MANAGER',)
 
 
@@ -37,7 +39,7 @@ def _scope():
     """What the caller may see; a field manager is limited to their own sites,
     an operator manager may only look."""
     if g.current_user.role == 'OPERATOR_MANAGER':
-        return drive.Scope(reports=False, can_edit=False)
+        return drive.Scope(can_edit=False)
     if g.current_user.role == 'FIELD_MANAGER':
         site_ids = [
             row[0] for row in Site.query.with_entities(Site.id).filter(

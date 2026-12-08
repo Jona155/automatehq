@@ -50,10 +50,13 @@ class SiteReportEditorTests(unittest.TestCase):
         self.viewer = User(business_id=self.business.id, full_name='Field Manager',
                            email=f'report-fm-{suffix}@example.com', role='FIELD_MANAGER',
                            password_hash='n/a', is_active=True)
+        self.operator = User(business_id=self.business.id, full_name='Operator Manager',
+                             email=f'report-om-{suffix}@example.com', role='OPERATOR_MANAGER',
+                             password_hash='n/a', is_active=True)
         self.site = Site(business_id=self.business.id, site_name=f'Editor Site {suffix}',
                          is_active=True, hourly_tariff=50)
         self.foreign_site = Site(business_id=self.other_business.id, site_name=f'Foreign {suffix}', is_active=True)
-        db.session.add_all([self.admin, self.viewer, self.site, self.foreign_site])
+        db.session.add_all([self.admin, self.viewer, self.operator, self.site, self.foreign_site])
         db.session.flush()
 
         # Sorted by name for export: Alice is column B / row 2, Bob is column C / row 3.
@@ -83,6 +86,7 @@ class SiteReportEditorTests(unittest.TestCase):
         self.alice_id = str(self.alice.id)
         self.bob_id = str(self.bob.id)
         self.headers = {'Authorization': f'Bearer {encode_auth_token(self.admin.id)}'}
+        self.operator_headers = {'Authorization': f'Bearer {encode_auth_token(self.operator.id)}'}
 
     def tearDown(self):
         db.session.rollback()
@@ -159,6 +163,48 @@ class SiteReportEditorTests(unittest.TestCase):
         foreign = self.client.get(f'{self._url(site_id=self.foreign_site.id)}?processing_month={MONTH}', headers=self.headers)
         self.assertEqual(foreign.status_code, 404)
         self.assertEqual(self.client.get(f'/api/sites/{self.site_id}/reports/other?processing_month={MONTH}', headers=self.headers).status_code, 404)
+
+    def test_an_admin_may_edit_the_report_they_read(self):
+        self.assertIs(self._get()['can_edit'], True)
+
+    def test_an_operator_manager_reads_the_report_but_cannot_change_it(self):
+        for report_type in ('summary', 'salary'):
+            response = self.client.get(
+                f'{self._url(report_type)}?processing_month={MONTH}', headers=self.operator_headers)
+            self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+            payload = response.get_json()['data']
+            self.assertIs(payload['can_edit'], False)
+        # Same numbers as the admin sees, not a trimmed-down view.
+        self.assertEqual(
+            self.client.get(f'{self._url()}?processing_month={MONTH}',
+                            headers=self.operator_headers).get_json()['data']['model']['cells'],
+            self._get()['model']['cells'],
+        )
+
+        # Every way of changing the report is refused, and nothing is written.
+        self.assertEqual(
+            self._put(cells=[{'employee_id': self.alice_id, 'day': 2, 'value': 5}],
+                      headers=self.operator_headers).status_code, 403)
+        self.assertEqual(
+            self.client.post(f'{self._url()}/move-days', headers=self.operator_headers, json={
+                'processing_month': MONTH, 'base_revision': 0,
+                'target_site_id': str(self.site_id), 'days': [{'employee_id': self.alice_id, 'day': 2}],
+            }).status_code, 403)
+        self.assertEqual(
+            self.client.post(f'{self._url()}/approve-employee', headers=self.operator_headers, json={
+                'processing_month': MONTH, 'base_revision': 0, 'employee_id': self.alice_id,
+            }).status_code, 403)
+        self.assertEqual(float(self._entry(2).total_hours), 8)
+        self.assertEqual(self._get()['revision'], 0)
+
+    def test_an_operator_manager_may_download_one_site_but_not_every_site(self):
+        for path in (f'/api/sites/{self.site_id}/summary/export',
+                     f'/api/sites/{self.site_id}/salary-template/export'):
+            response = self.client.get(f'{path}?processing_month={MONTH}', headers=self.operator_headers)
+            self.assertEqual(response.status_code, 200, path)
+        for path in ('/api/sites/summary/export-batch', '/api/sites/salary-template/export-batch'):
+            response = self.client.get(f'{path}?processing_month={MONTH}', headers=self.operator_headers)
+            self.assertEqual(response.status_code, 403, path)
 
     # --- saving ---
 
