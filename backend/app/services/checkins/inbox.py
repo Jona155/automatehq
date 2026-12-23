@@ -28,6 +28,7 @@ from ...models.checkins import (
     CheckinMessage,
     CheckinPrompt,
     PROMPT_ANSWERED,
+    PROMPT_NO_REPLY,
     PROMPT_SENT,
     REPORT_APPROVED,
     REPORT_CONFIRMED,
@@ -261,7 +262,7 @@ def _read_text(client, prompt: CheckinPrompt, message: CheckinMessage, text: str
     message.prompt_tokens = usage.get('prompt_tokens')
     message.completion_tokens = usage.get('completion_tokens')
 
-    if prompt.status == PROMPT_SENT:
+    if prompt.status in (PROMPT_SENT, PROMPT_NO_REPLY):
         prompt.status, prompt.answered_at = PROMPT_ANSWERED, received_at
         _reset_streak(prompt.employee_id)
 
@@ -296,6 +297,14 @@ def handle_entry(entry: dict, client, reader=None) -> Optional[str]:
     prompt = None
     if target is not None and target.prompt_id:
         prompt = db.session.get(CheckinPrompt, target.prompt_id)
+    quoted_id = entry.get('quotedMessageId')
+    if prompt is None and quoted_id:
+        # A reply that quotes one of our questions is about that question's day,
+        # even when a newer question is open or that one was closed as unanswered.
+        prompt = CheckinPrompt.query.filter(
+            CheckinPrompt.chat_id == chat_id, CheckinPrompt.provider_message_id == quoted_id,
+            CheckinPrompt.status.in_((PROMPT_SENT, PROMPT_ANSWERED, PROMPT_NO_REPLY)),
+        ).first()
     if prompt is None:
         prompt = _find_prompt(chat_id, received_at)
     if prompt is None:

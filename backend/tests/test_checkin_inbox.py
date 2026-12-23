@@ -138,7 +138,7 @@ class InboxTests(unittest.TestCase):
             self.env.stop()
 
     # --- helpers ---
-    def reply(self, text, at=REPLIED, event='message', target=None, media=None, chat=None):
+    def reply(self, text, at=REPLIED, event='message', target=None, media=None, chat=None, quoted=None):
         number = len(self.listener.feed) + 1
         entry = {
             'timestamp': at.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z'),
@@ -149,6 +149,8 @@ class InboxTests(unittest.TestCase):
             entry['targetMessageId'] = target
         if media:
             entry['mediaType'] = media
+        if quoted:
+            entry['quotedMessageId'] = quoted
         self.listener.feed.append(entry)
         return entry['messageId']
 
@@ -290,6 +292,21 @@ class InboxTests(unittest.TestCase):
         self.readings = [model('WORKED', '19:00', '07:00')]
         self.poll()
         self.assertEqual((self.report().day_of_month, float(self.report().total_hours)), (22, 12.0))
+
+    def test_a_reply_quoting_an_older_question_is_about_that_day(self):
+        newer = CheckinPrompt(business_id=self.business_id, employee_id=self.employee.id, site_id=self.site.id,
+                              work_date=date(2026, 12, 23), status='SENT', chat_id=self.chat,
+                              sent_at=SENT + timedelta(days=1), provider_message_id=f'Q2{self.suffix}')
+        db.session.add(newer)
+        CheckinPrompt.query.filter_by(id=self.prompt_id).update({'status': 'NO_REPLY'})
+        db.session.commit()
+        at_time = datetime(2026, 12, 25, 9, 0, tzinfo=_LOCAL_TZ)   # long after the first question closed
+        self.reply('7am to 4pm', at=at_time, quoted=f'Q{self.suffix}')
+        self.readings = [model('WORKED', '07:00', '16:00')]
+        self.poll()
+        self.assertEqual(self.report().day_of_month, 22)
+        self.assertEqual(db.session.get(CheckinPrompt, self.prompt_id).status, 'ANSWERED')
+        self.assertIn('Recorded for Tue 22 Dec', self.listener.sent[-1][1])
 
     def test_replies_endpoint(self):
         self.reply('7 to 4')
