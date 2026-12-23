@@ -726,14 +726,9 @@ def main():
 
     if os.environ.get('CHECKINS_ENABLED', 'false').strip().lower() in ('1', 'true', 'yes', 'on'):
         try:
-            from checkin_runner import run_checkin_loop
-            t = threading.Thread(
-                target=run_checkin_loop,
-                args=(app,),
-                daemon=True,
-                name='checkin-runner',
-            )
-            t.start()
+            from checkin_runner import run_checkin_loop, run_inbox_loop
+            for target, name in ((run_checkin_loop, 'checkin-runner'), (run_inbox_loop, 'checkin-inbox')):
+                threading.Thread(target=target, args=(app,), daemon=True, name=name).start()
             logger.info("Check-in runner thread started")
         except Exception as e:
             logger.warning(f"Failed to start check-in runner thread: {e}")

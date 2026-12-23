@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   getCheckinPreview,
+  getCheckinReplies,
+  type CheckinReply,
   getCheckinSettings,
   setCheckinEmployeePaused,
   updateCheckinSettings,
@@ -38,6 +40,33 @@ const REASONS: Record<CheckinAction, string> = {
 const input =
   'rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary/50 disabled:bg-slate-100';
 
+const OUTCOMES: Record<string, { label: string; tone: string }> = {
+  RECORDED: { label: 'נרשם', tone: 'text-emerald-700' },
+  ASKED_AGAIN: { label: 'נשאל שוב', tone: 'text-amber-700' },
+  NEEDS_REVIEW: { label: 'דורש בדיקה', tone: 'text-red-700' },
+  NOT_ABOUT_HOURS: { label: 'לא על שעות', tone: 'text-slate-500' },
+  AFTER_APPROVAL: { label: 'התקבל אחרי אישור', tone: 'text-amber-700' },
+  REMOVED: { label: 'התשובה נמחקה, היום הוסר', tone: 'text-amber-700' },
+  REACTION: { label: 'תגובת אימוג׳י', tone: 'text-slate-500' },
+  NOTED: { label: 'נרשם ביומן', tone: 'text-slate-500' },
+};
+
+const EVENT_LABELS: Record<string, string> = { delete: '(הודעה נמחקה)', edit: '(הודעה נערכה)' };
+
+const DAY_STATUS_LABELS: Record<string, string> = { SICK: 'מחלה', VACATION: 'חופשה', NOT_WORKED: 'לא עבד' };
+
+function recordedLabel(recorded: NonNullable<CheckinReply['recorded']>): string {
+  if (recorded.from_time && recorded.to_time) {
+    return `${recorded.from_time}–${recorded.to_time}${recorded.total_hours != null ? ` (${recorded.total_hours})` : ''}`;
+  }
+  return DAY_STATUS_LABELS[recorded.day_status ?? ''] ?? '';
+}
+
+function formatDay(iso: string): string {
+  const [, month, day] = iso.split('-');
+  return `${Number(day)}.${Number(month)}`;
+}
+
 function promptLabel(prompt: { status: string; dry_run: boolean; skip_reason: string | null }): string {
   if (prompt.status === 'PLANNED') return prompt.dry_run ? 'תוכנן (הרצה יבשה)' : 'ממתין לשליחה';
   if (prompt.status === 'SENT') return 'נשלח';
@@ -53,6 +82,7 @@ export default function CheckinSettingsPage() {
   const [data, setData] = useState<CheckinSettingsPayload | null>(null);
   const [draft, setDraft] = useState<CheckinSettings | null>(null);
   const [preview, setPreview] = useState<CheckinPreview | null>(null);
+  const [replies, setReplies] = useState<CheckinReply[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,6 +122,15 @@ export default function CheckinSettingsPage() {
 
   const saveSite = (site: CheckinSite, update: CheckinSiteUpdate) =>
     run(() => updateCheckinSite(site.id, update), 'עדכון האתר נכשל');
+
+  const loadReplies = () =>
+    getCheckinReplies()
+      .then(setReplies)
+      .catch((err) => setError(errorMessage(err) || 'טעינת התשובות נכשלה'));
+
+  useEffect(() => {
+    loadReplies();
+  }, []);
 
   const loadPreview = async () => {
     setError(null);
@@ -339,6 +378,45 @@ export default function CheckinSettingsPage() {
                 </>
               )}
             </div>
+          )}
+        </Card>
+
+        <Card title="תשובות אחרונות" sub="מה העובדים ענו, ואיך המערכת קראה את התשובה.">
+          <div className="mb-2">
+            <button type="button" onClick={loadReplies} className="text-sm font-medium text-primary hover:underline">
+              רענון
+            </button>
+          </div>
+          {!replies || replies.length === 0 ? (
+            <p className="text-sm text-slate-500">עדיין אין תשובות.</p>
+          ) : (
+            <ul className="max-h-96 overflow-y-auto divide-y divide-slate-100 text-sm">
+              {replies.map((reply) => {
+                const outcome = OUTCOMES[reply.outcome ?? ''] ?? { label: reply.outcome ?? '—', tone: 'text-slate-500' };
+                return (
+                  <li key={reply.id} className="py-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-slate-900">
+                        {reply.full_name ?? '—'}
+                        {reply.work_date && <span className="text-slate-400"> · {formatDay(reply.work_date)}</span>}
+                      </span>
+                      <span className={`shrink-0 font-medium ${outcome.tone}`}>
+                        {outcome.label}
+                        {reply.recorded && reply.outcome === 'RECORDED' && (
+                          <span dir="ltr" className="ms-2 font-normal text-slate-700">{recordedLabel(reply.recorded)}</span>
+                        )}
+                      </span>
+                    </div>
+                    <div dir="auto" className="mt-0.5 text-slate-600 break-words">
+                      {reply.text ?? EVENT_LABELS[reply.event_type] ?? (reply.media_type ? `(${reply.media_type})` : '—')}
+                    </div>
+                    {reply.why && reply.outcome !== 'RECORDED' && (
+                      <div dir="auto" className="mt-0.5 text-xs text-slate-400">{reply.why}</div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </Card>
 

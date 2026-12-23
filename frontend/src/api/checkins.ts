@@ -67,6 +67,30 @@ export interface CheckinPreview {
   employees: CheckinEmployeeDecision[];
 }
 
+export interface CheckinReply {
+  id: string;
+  employee_id: string | null;
+  full_name: string | null;
+  work_date: string | null;
+  received_at: string | null;
+  event_type: 'message' | 'edit' | 'delete' | 'reaction';
+  media_type: string | null;
+  text: string | null;
+  outcome: string | null;
+  why: string | null;
+  recorded: {
+    state: 'CONFIRMED' | 'NEEDS_REVIEW' | 'APPROVED';
+    from_time: string | null;
+    to_time: string | null;
+    total_hours: number | null;
+    day_status: string | null;
+  } | null;
+}
+
+export async function getCheckinReplies(): Promise<CheckinReply[]> {
+  return (await client.get<Envelope<{ replies: CheckinReply[] }>>('/checkins/replies')).data.data.replies;
+}
+
 export type CheckinSiteUpdate = Partial<Pick<CheckinSite, 'enabled' | 'ask_time'>>;
 
 export async function getCheckinStatus(): Promise<CheckinStatus> {

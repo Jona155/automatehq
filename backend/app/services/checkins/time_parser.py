@@ -145,8 +145,10 @@ def resolve(
                    overnight=overnight, options=options)
 
 
-def read_reply(text: str, *, work_date: Optional[date] = None, sent_at: Optional[datetime] = None) -> Reading:
-    """The code's reading of a whole reply."""
+def read_reply(text: str, *, work_date: Optional[date] = None, sent_at: Optional[datetime] = None,
+               end_first: bool = False) -> Reading:
+    """The code's reading of a whole reply. ``end_first`` reads the two times in
+    the other order ("finish 5 start 8")."""
     text = text or ''
     tokens = find_times(text)
     if _DURATION_RE.search(text) or len(tokens) != len(_TIME_RE.findall(text)):
@@ -164,7 +166,16 @@ def read_reply(text: str, *, work_date: Optional[date] = None, sent_at: Optional
         # One number ("7") or three ("7 to 4 and then 6 to 8"): not a start and
         # an end this reader can check.
         return Reading(UNREADABLE)
-    return resolve(tokens[0], tokens[1], work_date=work_date, sent_at=sent_at)
+    first, second = (tokens[1], tokens[0]) if end_first else (tokens[0], tokens[1])
+    return resolve(first, second, work_date=work_date, sent_at=sent_at)
+
+
+def possible(start: time, end: time, *, work_date: Optional[date] = None, sent_at: Optional[datetime] = None) -> bool:
+    """Whether a start and end already in 24-hour form can be true: the check
+    for a reply this reader could not take apart itself ("seven till four")."""
+    reading = resolve(TimeToken(start.hour, start.minute, True), TimeToken(end.hour, end.minute, True),
+                      work_date=work_date, sent_at=sent_at)
+    return reading.kind == WORKED
 
 
 def allows(reading: Reading, start: time, end: time) -> bool:

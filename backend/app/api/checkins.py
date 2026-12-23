@@ -11,7 +11,7 @@ from flask import Blueprint, g, request
 
 from ..auth_utils import role_required, token_required
 from ..extensions import db
-from ..models.checkins import CheckinEmployeeState, CheckinPrompt
+from ..models.checkins import CheckinDayReport, CheckinEmployeeState, CheckinMessage, CheckinPrompt
 from ..models.sites import Employee
 from ..services import checkins
 from ..services.checkins import scheduler
@@ -156,6 +156,49 @@ def preview():
         'to_ask': sum(1 for d in decisions if d.action == scheduler.ASK),
         'employees': rows,
     })
+
+
+@_admin('/replies')
+def replies():
+    """The latest replies, what each was read as and what was recorded: the
+    admin's window on how the reading is going."""
+    try:
+        limit = max(1, min(int(request.args.get('limit', 50)), 200))
+    except ValueError:
+        limit = 50
+    messages = CheckinMessage.query.filter_by(business_id=g.business_id).order_by(
+        CheckinMessage.received_at.desc(), CheckinMessage.created_at.desc()).limit(limit).all()
+    names = dict(Employee.query.with_entities(Employee.id, Employee.full_name).filter(
+        Employee.id.in_({m.employee_id for m in messages if m.employee_id})))
+    prompts = {p.id: p for p in CheckinPrompt.query.filter(
+        CheckinPrompt.id.in_({m.prompt_id for m in messages if m.prompt_id}))}
+    reports = {r.source_message_id: r for r in CheckinDayReport.query.filter(
+        CheckinDayReport.source_message_id.in_([m.id for m in messages]))}
+    rows = []
+    for message in messages:
+        prompt = prompts.get(message.prompt_id)
+        report = reports.get(message.id)
+        reading = message.model_reading or {}
+        rows.append({
+            'id': str(message.id),
+            'employee_id': str(message.employee_id) if message.employee_id else None,
+            'full_name': names.get(message.employee_id),
+            'work_date': prompt.work_date.isoformat() if prompt else None,
+            'received_at': message.received_at.isoformat() if message.received_at else None,
+            'event_type': message.event_type,
+            'media_type': message.media_type,
+            'text': message.text,
+            'outcome': message.outcome,
+            'why': reading.get('why') or reading.get('reason'),
+            'recorded': None if report is None else {
+                'state': report.state,
+                'from_time': report.from_time.strftime('%H:%M') if report.from_time else None,
+                'to_time': report.to_time.strftime('%H:%M') if report.to_time else None,
+                'total_hours': float(report.total_hours) if report.total_hours is not None else None,
+                'day_status': report.day_status,
+            },
+        })
+    return api_response(data={'replies': rows})
 
 
 def _set_paused(employee_id, paused):

@@ -18,7 +18,10 @@ from backend.app.models.sites import Employee, Site
 from backend.app.models.users import User
 from backend.app.repositories.business_repository import BusinessRepository
 from backend.app.services.checkins import scheduler, sender
-from backend.app.services.whatsapp_listener_client import WhatsAppNotConnectedError, WhatsAppServerError
+from backend.app.services.whatsapp_listener_client import (
+    WhatsAppNotConnectedError, WhatsAppNumberNotRegisteredError, WhatsAppRateLimitedError,
+    WhatsAppSendUncertainError,
+)
 from backend.app.services.missing_cards_service import _LOCAL_TZ
 
 TUESDAY = date(2026, 12, 22)
@@ -182,9 +185,10 @@ class CheckinFoundationTests(unittest.TestCase):
             if self.error:
                 raise self.error
             self.sent.append((chat_id, text))
+            return f'OUT{len(self.sent)}'
 
     def _send(self, now, listener):
-        return sender.send_due(now, client=listener, gap_seconds=0, business_id=self.business_id)
+        return sender.send_due(now, client=listener, business_id=self.business_id)
 
     def test_dry_run_sends_nothing(self):
         self._turn_on()
@@ -205,7 +209,8 @@ class CheckinFoundationTests(unittest.TestCase):
         self.assertIn('Hi Alice,', text)
         self.assertIn(self.business.name, text)
         self.assertIn('Tue 22 Dec', text)
-        self.assertEqual(self._prompts()[self.alice.id].status, 'SENT')
+        alice = self._prompts()[self.alice.id]
+        self.assertEqual((alice.status, alice.chat_id, alice.provider_message_id), ('SENT', chat_id, 'OUT1'))
 
     def test_send_failures(self):
         self._turn_on(dry_run=False)
@@ -213,10 +218,38 @@ class CheckinFoundationTests(unittest.TestCase):
         # Not connected: nothing is lost, the next tick tries again.
         self._send(at(TUESDAY, 18, 2), self._Listener(WhatsAppNotConnectedError('not connected')))
         self.assertEqual({p.status for p in self._prompts().values() if not p.skip_reason}, {'PLANNED'})
-        # A refused message is recorded and not retried.
-        self.assertEqual(self._send(at(TUESDAY, 18, 3), self._Listener(WhatsAppServerError('boom')))['failed'], 2)
+        # Too many sends waiting: the same.
+        self._send(at(TUESDAY, 18, 2), self._Listener(WhatsAppRateLimitedError('busy', 429, None, 20)))
+        self.assertEqual({p.status for p in self._prompts().values() if not p.skip_reason}, {'PLANNED'})
+        # A number that is not on WhatsApp is recorded and not retried.
+        self.assertEqual(self._send(at(TUESDAY, 18, 3), self._Listener(WhatsAppNumberNotRegisteredError('no')))['failed'], 2)
         self.assertEqual(self._prompts()[self.alice.id].status, 'FAILED')
         self.assertEqual(self._send(at(TUESDAY, 18, 4), self._Listener())['sent'], 0)
+
+    def test_a_timed_out_send_is_never_repeated(self):
+        self._turn_on(dry_run=False)
+        scheduler.plan_due(at(TUESDAY, 18, 1), business_id=self.business_id)
+        self._send(at(TUESDAY, 18, 2), self._Listener(WhatsAppSendUncertainError('timed out')))
+        alice = self._prompts()[self.alice.id]
+        self.assertEqual(alice.status, 'SENT')
+        self.assertIn('unconfirmed', alice.last_error)
+        self.assertEqual(self._send(at(TUESDAY, 18, 3), self._Listener())['sent'], 0)
+
+    def test_unanswered_questions_close_and_pause_after_five(self):
+        self._turn_on(dry_run=False)
+        days = [date(2026, 12, d) for d in (13, 14, 15, 16, 17)]
+        for index, day in enumerate(days):
+            scheduler.plan_due(at(day, 18, 1), business_id=self.business_id)
+            self._send(at(day, 18, 2), self._Listener())
+            self.assertEqual(sender.close_unanswered(at(day, 23, 0), business_id=self.business_id), 0)  # still open
+            closed = sender.close_unanswered(at(date(2026, 12, day.day + 2), 7, 0), business_id=self.business_id)
+            self.assertEqual(closed, 2 if index < 5 else 0)
+        statuses = {p.status for p in self._prompts().values() if p.employee_id == self.alice.id}
+        self.assertEqual(statuses, {'NO_REPLY'})
+        paused = self._get('/settings').get_json()['data']['not_reachable']
+        self.assertIn('Alice', {row['full_name'] for row in paused})
+        # Paused employees are not planned any more.
+        self.assertEqual(scheduler.plan_due(at(date(2026, 12, 20), 18, 1), business_id=self.business_id)['planned'], 0)
 
     def test_nothing_is_sent_late_or_after_switching_off(self):
         self._turn_on(dry_run=False)

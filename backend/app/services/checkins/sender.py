@@ -1,16 +1,19 @@
 """Sending the planned check-in questions over the WhatsApp listener.
 
 A prompt is marked ``SENT`` and committed before the message goes out, so a
-crash or a second worker can never send the same question twice; if the
-listener then refuses it, the prompt becomes ``FAILED`` (or goes back to
-``PLANNED`` when WhatsApp was simply not connected, to be tried on the next
-tick while the day's window is open).
+crash or a second worker can never send the same question twice. What the
+listener answers decides the rest: not connected or too many sends waiting →
+back to ``PLANNED`` and tried on the next tick while the day's window is open;
+number not on WhatsApp or any other refusal → ``FAILED``; a timeout → stays
+``SENT`` (it may have gone out, and asking twice is worse than not at all).
+
+The listener paces sends to phone numbers itself (3–8 seconds apart) and holds
+the request while it waits, so questions go one at a time with no delay here.
 """
 from __future__ import annotations
 
 import logging
-import time as _time
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, Optional
 
 from ...extensions import db
@@ -21,21 +24,32 @@ from ...models.checkins import (
     CheckinSettings,
     MODE_OFF,
     PROMPT_FAILED,
+    PROMPT_NO_REPLY,
     PROMPT_PLANNED,
     PROMPT_SENT,
     PROMPT_SKIPPED,
 )
 from ...models.sites import Employee
 from ..missing_cards_service import normalize_phone_to_whatsapp
-from ..whatsapp_listener_client import WhatsAppListenerClient, WhatsAppNotConnectedError
+from ..whatsapp_listener_client import (
+    WhatsAppListenerClient,
+    WhatsAppNotConnectedError,
+    WhatsAppRateLimitedError,
+    WhatsAppSendUncertainError,
+)
 from . import is_enabled, settings_service as cfg
 from .scheduler import LATEST_SEND_AFTER, local_now
 
 logger = logging.getLogger(__name__)
 
-# A pause between messages: a burst of identical texts is what gets a number blocked.
-SEND_GAP_SECONDS = 3
+# Each send can wait up to a minute for its turn, so one tick takes a batch and
+# the next tick continues.
 MAX_PER_TICK = 20
+# A question nobody answered within this long is closed as "no reply".
+REPLY_WINDOW = timedelta(hours=36)
+# This many working days in a row without an answer pauses the employee.
+PAUSE_AFTER_UNANSWERED = 5
+PAUSED_NO_REPLY = 'NO_REPLY'
 
 SKIP_LATE = 'LATE'
 SKIP_TURNED_OFF = 'TURNED_OFF'
@@ -58,7 +72,7 @@ def _skip(prompt: CheckinPrompt, reason: str) -> None:
 
 
 def send_due(now: Optional[datetime] = None, client: Optional[WhatsAppListenerClient] = None,
-             gap_seconds: float = SEND_GAP_SECONDS, business_id=None) -> Dict[str, int]:
+             business_id=None) -> Dict[str, int]:
     """Send the questions that are planned for real (not dry run) and still in today's window."""
     counts = {'sent': 0, 'failed': 0, 'skipped': 0}
     if not is_enabled():
@@ -77,7 +91,7 @@ def send_due(now: Optional[datetime] = None, client: Optional[WhatsAppListenerCl
         logger.warning('[Checkins] %s question(s) waiting but WA_LISTENER_URL is not set', len(prompt_ids))
         return counts
 
-    for index, prompt_id in enumerate(prompt_ids):
+    for prompt_id in prompt_ids:
         prompt = CheckinPrompt.query.filter_by(id=prompt_id, status=PROMPT_PLANNED).with_for_update(skip_locked=True).first()
         if prompt is None:
             db.session.rollback()
@@ -105,21 +119,48 @@ def send_due(now: Optional[datetime] = None, client: Optional[WhatsAppListenerCl
         business = db.session.get(Business, prompt.business_id)
         text = question_text(employee.full_name, business.name, prompt.work_date)
 
-        prompt.status, prompt.sent_at, prompt.last_error = PROMPT_SENT, now, None
+        prompt.status, prompt.sent_at, prompt.chat_id, prompt.last_error = PROMPT_SENT, now, chat_id, None
         db.session.commit()
         try:
-            client.send(chat_id, text)
+            prompt.provider_message_id = client.send(chat_id, text)
+            db.session.commit()
             counts['sent'] += 1
-        except WhatsAppNotConnectedError as exc:
+        except (WhatsAppNotConnectedError, WhatsAppRateLimitedError) as exc:
+            # Nothing went out: try again on the next tick.
             prompt.status, prompt.sent_at, prompt.last_error = PROMPT_PLANNED, None, str(exc)[:500]
             db.session.commit()
-            logger.warning('[Checkins] WhatsApp is not connected; will retry')
+            logger.warning('[Checkins] listener cannot send right now (%s); will retry', type(exc).__name__)
             break
+        except WhatsAppSendUncertainError as exc:
+            # It may have gone out. Keep it as sent so a reply is still matched; never resend.
+            prompt.last_error = f'unconfirmed: {exc}'[:500]
+            db.session.commit()
+            counts['sent'] += 1
+            logger.warning('[Checkins] sending prompt %s timed out; not retried', prompt.id)
         except Exception as exc:  # noqa: BLE001 - any failure is recorded on the prompt
             prompt.status, prompt.last_error = PROMPT_FAILED, str(exc)[:500]
             db.session.commit()
             counts['failed'] += 1
             logger.warning('[Checkins] sending prompt %s failed: %s', prompt.id, exc)
-        if gap_seconds and index < len(prompt_ids) - 1:
-            _time.sleep(gap_seconds)
     return counts
+
+
+def close_unanswered(now: Optional[datetime] = None, business_id=None) -> int:
+    """Close questions nobody answered, and pause an employee after several in a row."""
+    now = now or local_now()
+    query = CheckinPrompt.query.filter(CheckinPrompt.status == PROMPT_SENT, CheckinPrompt.sent_at < now - REPLY_WINDOW)
+    if business_id is not None:
+        query = query.filter(CheckinPrompt.business_id == business_id)
+    closed = 0
+    for prompt in query.order_by(CheckinPrompt.work_date).all():
+        prompt.status = PROMPT_NO_REPLY
+        state = CheckinEmployeeState.query.filter_by(employee_id=prompt.employee_id).first()
+        if state is None:
+            state = CheckinEmployeeState(business_id=prompt.business_id, employee_id=prompt.employee_id, unanswered_streak=0)
+            db.session.add(state)
+        state.unanswered_streak = (state.unanswered_streak or 0) + 1
+        if state.unanswered_streak >= PAUSE_AFTER_UNANSWERED and state.paused_at is None:
+            state.paused_at, state.paused_reason = now, PAUSED_NO_REPLY
+        closed += 1
+    db.session.commit()
+    return closed

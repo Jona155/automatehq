@@ -50,6 +50,23 @@ class WhatsAppServerError(WhatsAppListenerError):
     """Any other 5xx or unexpected response."""
 
 
+class WhatsAppRateLimitedError(WhatsAppListenerError):
+    """429 from /api/send — too many sends are waiting. Nothing was sent."""
+
+    def __init__(self, message: str, status_code: Optional[int] = None, body: Any = None, retry_after: int = 30):
+        super().__init__(message, status_code, body)
+        self.retry_after = retry_after
+
+
+class WhatsAppSendUncertainError(WhatsAppListenerError):
+    """The send timed out: the message may or may not have gone out. Retrying
+    can deliver it twice."""
+
+
+# A send waits for its turn in the listener's pacing queue (spec: at least 70s).
+SEND_TIMEOUT_SECONDS = 75
+
+
 class WhatsAppListenerClient:
     def __init__(self, base_url: str, api_key: str, timeout: int = 30):
         self.base_url = base_url.rstrip('/')
@@ -109,10 +126,28 @@ class WhatsAppListenerClient:
             params['limit'] = limit
         return self._get('/api/messages', params=params)
 
+    def fetch_direct(self, after: Optional[int] = None, limit: int = 100) -> list[dict]:
+        """One-to-one replies from everyone we messaged, oldest first, in
+        arrival order. Page with the ``cursor`` of the last entry as ``after``."""
+        params: dict[str, Any] = {'scope': 'direct', 'limit': limit}
+        if after is not None:
+            params['after'] = after
+        return self._get('/api/messages', params=params) or []
+
     # ----- send -----
 
-    def send(self, chat_id: str, text: str) -> None:
-        self._post('/api/send', {'chatId': chat_id, 'text': text})
+    def send(self, chat_id: str, text: str) -> Optional[str]:
+        """Send a text; returns the WhatsApp id of the sent message when the
+        listener reports one. The listener paces sends to phone numbers, so
+        call this one at a time."""
+        try:
+            result = self._request('POST', '/api/send', json={'chatId': chat_id, 'text': text},
+                                   timeout=max(self.timeout, SEND_TIMEOUT_SECONDS))
+        except WhatsAppServerError as exc:
+            if 'timed out' in str(exc.body).lower():
+                raise WhatsAppSendUncertainError(str(exc), exc.status_code, exc.body) from exc
+            raise
+        return (result or {}).get('messageId') if isinstance(result, dict) else None
 
     # ----- session -----
 
@@ -174,8 +209,13 @@ class WhatsAppListenerClient:
 
     def _request(self, method: str, path: str, **kwargs) -> Any:
         url = f'{self.base_url}{path}'
+        kwargs.setdefault('timeout', self.timeout)
         try:
-            resp = self._session.request(method, url, timeout=self.timeout, **kwargs)
+            resp = self._session.request(method, url, **kwargs)
+        except requests.Timeout as e:
+            if path == '/api/send':
+                raise WhatsAppSendUncertainError(f'{method} {path} timed out: {e}') from e
+            raise WhatsAppListenerError(f'Network error calling {method} {path}: {e}') from e
         except requests.RequestException as e:
             raise WhatsAppListenerError(f'Network error calling {method} {path}: {e}') from e
 
@@ -201,4 +241,10 @@ class WhatsAppListenerClient:
             raise WhatsAppPayloadTooLargeError(message, resp.status_code, body)
         if resp.status_code == 503:
             raise WhatsAppNotConnectedError(message, resp.status_code, body)
+        if resp.status_code == 429:
+            try:
+                retry_after = int(resp.headers.get('Retry-After', 30))
+            except ValueError:
+                retry_after = 30
+            raise WhatsAppRateLimitedError(message, resp.status_code, body, retry_after)
         raise WhatsAppServerError(message, resp.status_code, body)
