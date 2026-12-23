@@ -724,6 +724,20 @@ def main():
     else:
         logger.info("TELEGRAM_BOT_TOKEN not set — Telegram polling disabled")
 
+    if os.environ.get('CHECKINS_ENABLED', 'false').strip().lower() in ('1', 'true', 'yes', 'on'):
+        try:
+            from checkin_runner import run_checkin_loop
+            t = threading.Thread(
+                target=run_checkin_loop,
+                args=(app,),
+                daemon=True,
+                name='checkin-runner',
+            )
+            t.start()
+            logger.info("Check-in runner thread started")
+        except Exception as e:
+            logger.warning(f"Failed to start check-in runner thread: {e}")
+
     if os.environ.get('WA_LISTENER_URL'):
         try:
             from whatsapp_poller import run_whatsapp_polling_loop

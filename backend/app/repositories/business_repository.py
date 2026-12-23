@@ -88,6 +88,10 @@ class BusinessRepository(BaseRepository[Business]):
         )
         from ..models.report_adjustments import ReportAdjustment, ReportNote, ReportRevision
         from ..models.drive import DriveFile
+        from ..models.checkins import (
+            CheckinCardConflict, CheckinDayReport, CheckinEmployeeState, CheckinMessage,
+            CheckinPrompt, CheckinSettings, CheckinSiteSettings,
+        )
 
         business = self.get_by_id(business_id)
         if not business:
@@ -97,6 +101,11 @@ class BusinessRepository(BaseRepository[Business]):
 
         def wipe(model, *filters):
             s.query(model).filter(*filters).delete(synchronize_session=False)
+
+        # Check-ins point at day entries, cards, employees and sites: go first.
+        for model in (CheckinCardConflict, CheckinDayReport, CheckinMessage, CheckinPrompt,
+                      CheckinEmployeeState, CheckinSiteSettings, CheckinSettings):
+            wipe(model, model.business_id == business_id)
 
         card_ids = [row[0] for row in s.query(WorkCard.id).filter(
             WorkCard.business_id == business_id).all()]
