@@ -30,6 +30,7 @@ import StarterRoute from './components/StarterRoute';
 import StarterLayout from './components/StarterLayout';
 import StarterBusinessesPage from './pages/StarterBusinessesPage';
 import DrivePage from './pages/DrivePage';
+import CheckinSettingsPage from './pages/CheckinSettingsPage';
 
 /** Roles that reach the monthly report screens besides ADMIN (read-only there). */
 const REPORT_VIEWER_ROLES = ['OPERATOR_MANAGER'] as const;
@@ -82,6 +83,7 @@ function App() {
                 <Route path="/:businessCode/settings/whatsapp" element={<WhatsAppSettings />} />
                 <Route element={<AdminRoute />}>
                   <Route path="/:businessCode/users" element={<UsersPage />} />
+                  <Route path="/:businessCode/settings/checkins" element={<CheckinSettingsPage />} />
                   <Route path="/:businessCode/employee-imports" element={<EmployeeImportPage />} />
                 </Route>
               </Route>

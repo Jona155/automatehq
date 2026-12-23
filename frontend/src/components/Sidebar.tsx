@@ -4,6 +4,7 @@ import { useSidebar } from '../context/SidebarContext';
 import { usePermissions } from '../hooks/usePermissions';
 import { useReportEditorEnabled } from '../hooks/useReportEditorEnabled';
 import { useDrive } from '../hooks/useDrive';
+import { useCheckins } from '../hooks/useCheckins';
 import { useEffect, useState, type ReactNode } from 'react';
 
 const SIDEBAR_WIDTH_EXPANDED = 'w-64';
@@ -171,6 +172,7 @@ export default function Sidebar() {
   const { collapsed, toggle } = useSidebar();
   const { isAdmin, isApplicationManager, isOperatorManager, isFieldManager, isAccountant, canViewReports } = usePermissions();
   const drive = useDrive();
+  const checkins = useCheckins();
   const location = useLocation();
 
   const base = `/${business?.code || selectedBusiness?.code || 'default'}`;
@@ -328,6 +330,9 @@ export default function Sidebar() {
           <div className="space-y-0.5">
             <NavRow to={`${base}/settings/whatsapp`} icon="chat" label="WhatsApp" collapsed={collapsed} />
             <NavRow to={`${base}/settings/telegram`} icon="send" label="Telegram" collapsed={collapsed} />
+            {checkins.can_configure && (
+              <NavRow to={`${base}/settings/checkins`} icon="schedule_send" label="דיווח יומי (Beta)" collapsed={collapsed} />
+            )}
           </div>
         )}
 
