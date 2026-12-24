@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import {
-  getCheckinPreview,
   getCheckinReplies,
   type CheckinReply,
   getCheckinSettings,
@@ -9,7 +9,6 @@ import {
   updateCheckinSite,
   type CheckinAction,
   type CheckinMode,
-  type CheckinPreview,
   type CheckinSettings,
   type CheckinSettingsPayload,
   type CheckinSite,
@@ -17,9 +16,9 @@ import {
 } from '../api/checkins';
 
 const MODES: { value: CheckinMode; label: string; sub: string }[] = [
-  { value: 'OFF', label: 'כבוי', sub: 'לא נשלחות שאלות לאף עובד.' },
-  { value: 'SELECTED_SITES', label: 'אתרים נבחרים', sub: 'רק אתרים שהופעלו ברשימה למטה.' },
-  { value: 'ALL_SITES', label: 'כל האתרים', sub: 'כל האתרים הפעילים, מלבד אתרים שכובו ברשימה.' },
+  { value: 'OFF', label: 'כבוי', sub: 'לא נשלחות שאלות' },
+  { value: 'SELECTED_SITES', label: 'אתרים נבחרים', sub: 'רק אתרים שהופעלו ברשימה' },
+  { value: 'ALL_SITES', label: 'כל האתרים', sub: 'מלבד אתרים שכובו ברשימה' },
 ];
 
 // Python weekday numbers (Monday=0 … Sunday=6), shown Sunday first.
@@ -32,7 +31,7 @@ const REASONS: Record<CheckinAction, string> = {
   ASK: 'יישאל',
   NO_PHONE: 'אין מספר טלפון תקין',
   SHARED_PHONE: 'מספר הטלפון משותף ליותר מעובד אחד',
-  PAUSED: 'מושהה',
+  PAUSED: 'מושהה (לא ענה כמה ימים, או הושהה ידנית)',
   NOT_WORKING: 'יום שאינו יום עבודה לעובד',
   CAP: 'תקרת ההודעות החודשית הושגה',
 };
@@ -41,14 +40,14 @@ const input =
   'rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary/50 disabled:bg-slate-100';
 
 const OUTCOMES: Record<string, { label: string; tone: string }> = {
-  RECORDED: { label: 'נרשם', tone: 'text-emerald-700' },
-  ASKED_AGAIN: { label: 'נשאל שוב', tone: 'text-amber-700' },
-  NEEDS_REVIEW: { label: 'דורש בדיקה', tone: 'text-red-700' },
-  NOT_ABOUT_HOURS: { label: 'לא על שעות', tone: 'text-slate-500' },
-  AFTER_APPROVAL: { label: 'התקבל אחרי אישור', tone: 'text-amber-700' },
-  REMOVED: { label: 'התשובה נמחקה, היום הוסר', tone: 'text-amber-700' },
-  REACTION: { label: 'תגובת אימוג׳י', tone: 'text-slate-500' },
-  NOTED: { label: 'נרשם ביומן', tone: 'text-slate-500' },
+  RECORDED: { label: 'נרשם', tone: 'bg-emerald-100 text-emerald-800' },
+  ASKED_AGAIN: { label: 'נשאל שוב', tone: 'bg-amber-100 text-amber-800' },
+  NEEDS_REVIEW: { label: 'דורש בדיקה', tone: 'bg-red-100 text-red-800' },
+  NOT_ABOUT_HOURS: { label: 'לא על שעות', tone: 'bg-slate-100 text-slate-600' },
+  AFTER_APPROVAL: { label: 'התקבל אחרי אישור', tone: 'bg-amber-100 text-amber-800' },
+  REMOVED: { label: 'התשובה נמחקה', tone: 'bg-amber-100 text-amber-800' },
+  REACTION: { label: 'תגובת אימוג׳י', tone: 'bg-slate-100 text-slate-600' },
+  NOTED: { label: 'נרשם ביומן', tone: 'bg-slate-100 text-slate-600' },
 };
 
 const EVENT_LABELS: Record<string, string> = { delete: '(הודעה נמחקה)', edit: '(הודעה נערכה)' };
@@ -67,21 +66,12 @@ function formatDay(iso: string): string {
   return `${Number(day)}.${Number(month)}`;
 }
 
-function promptLabel(prompt: { status: string; dry_run: boolean; skip_reason: string | null }): string {
-  if (prompt.status === 'PLANNED') return prompt.dry_run ? 'תוכנן (הרצה יבשה)' : 'ממתין לשליחה';
-  if (prompt.status === 'SENT') return 'נשלח';
-  if (prompt.status === 'ANSWERED') return 'נענה';
-  if (prompt.status === 'NO_REPLY') return 'לא נענה';
-  if (prompt.status === 'FAILED') return 'השליחה נכשלה';
-  if (prompt.skip_reason === 'LATE') return 'לא נשלח: חלון השליחה עבר';
-  if (prompt.skip_reason === 'TURNED_OFF') return 'לא נשלח: הדיווח כובה';
-  return 'לא נשלח';
-}
+const chip = 'inline-block whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold';
 
 export default function CheckinSettingsPage() {
+  const { businessCode } = useParams();
   const [data, setData] = useState<CheckinSettingsPayload | null>(null);
   const [draft, setDraft] = useState<CheckinSettings | null>(null);
-  const [preview, setPreview] = useState<CheckinPreview | null>(null);
   const [replies, setReplies] = useState<CheckinReply[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -91,14 +81,19 @@ export default function CheckinSettingsPage() {
   const apply = (next: CheckinSettingsPayload) => {
     setData(next);
     setDraft(next.settings);
-    setPreview(null);
   };
+
+  const loadReplies = () =>
+    getCheckinReplies()
+      .then(setReplies)
+      .catch((err) => setError(errorMessage(err) || 'טעינת התשובות נכשלה'));
 
   useEffect(() => {
     getCheckinSettings()
       .then(apply)
       .catch((err) => setError(errorMessage(err) || 'טעינת ההגדרות נכשלה'))
       .finally(() => setLoading(false));
+    loadReplies();
   }, []);
 
   const run = async (action: () => Promise<CheckinSettingsPayload>, failure: string) => {
@@ -123,24 +118,6 @@ export default function CheckinSettingsPage() {
   const saveSite = (site: CheckinSite, update: CheckinSiteUpdate) =>
     run(() => updateCheckinSite(site.id, update), 'עדכון האתר נכשל');
 
-  const loadReplies = () =>
-    getCheckinReplies()
-      .then(setReplies)
-      .catch((err) => setError(errorMessage(err) || 'טעינת התשובות נכשלה'));
-
-  useEffect(() => {
-    loadReplies();
-  }, []);
-
-  const loadPreview = async () => {
-    setError(null);
-    try {
-      setPreview(await getCheckinPreview());
-    } catch (err) {
-      setError(errorMessage(err) || 'טעינת התצוגה המקדימה נכשלה');
-    }
-  };
-
   if (loading) {
     return (
       <div className="min-h-full bg-slate-50 flex items-center justify-center">
@@ -161,21 +138,54 @@ export default function CheckinSettingsPage() {
   };
   const dirty = JSON.stringify(draft) !== JSON.stringify(data.settings);
   const siteNames = new Map(data.sites.map((s) => [s.id, s.name]));
-  const usagePct = data.usage.cap > 0 ? Math.min(100, Math.round((data.usage.messages / data.usage.cap) * 100)) : 100;
+  const { usage, today, last_day: lastDay } = data;
+  const usagePct = usage.cap > 0 ? Math.min(100, Math.round((usage.messages / usage.cap) * 100)) : 100;
+  const sitesOn = data.sites.filter((s) => s.on).length;
+  const off = data.settings.mode === 'OFF' || sitesOn === 0;
+  const dryRun = data.settings.dry_run;
+
+  // The saved state in a sentence, so nobody has to work it out from the controls.
+  const state = off
+    ? { label: 'כבוי', tone: 'bg-slate-100 text-slate-600', line: 'לא נשלחות שאלות. בחרו מצב הפעלה והפעילו לפחות אתר אחד.' }
+    : dryRun
+      ? {
+          label: `הרצה יבשה · ${sitesOn} אתרים`,
+          tone: 'bg-amber-100 text-amber-800',
+          line: 'הרצה יבשה: המערכת רושמת את מי הייתה שואלת, ולא שולחת אף הודעה.',
+        }
+      : {
+          label: `פעיל ב-${sitesOn} אתרים`,
+          tone: 'bg-emerald-100 text-emerald-800',
+          line: today.working_day
+            ? `שאלה אחת ב-WhatsApp בסוף כל יום עבודה. היום השאלה יוצאת בשעה ${data.settings.ask_time}.`
+            : 'שאלה אחת ב-WhatsApp בסוף כל יום עבודה. היום אינו יום עבודה, ולא נשלחות שאלות.',
+        };
 
   return (
     <div className="min-h-full bg-slate-50">
-      <div className="max-w-[860px] mx-auto px-7 py-9 pb-20 space-y-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold text-slate-900">דיווח שעות יומי ב-WhatsApp</h1>
-            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-700">Beta</span>
+      <div className="max-w-[1180px] mx-auto px-7 py-8 pb-20 space-y-4">
+        <header className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-2xl font-bold text-slate-900">דיווח שעות יומי</h1>
+              <span className={`${chip} bg-amber-100 text-amber-800`}>בטא</span>
+              <span className={`${chip} ${state.tone}`}>{state.label}</span>
+            </div>
+            <p className="mt-1.5 text-sm text-slate-600">{state.line}</p>
           </div>
-          <p className="mt-1 text-sm text-slate-500">
-            פעם ביום, בסוף המשמרת, כל עובד נשאל ב-WhatsApp מתי התחיל ומתי סיים. התשובות בונות תמונה שוטפת של החודש,
-            ואינן מחליפות את כרטיסי העבודה.
-          </p>
-        </div>
+          <div className="flex items-center gap-3">
+            {saved && !dirty && <span className="text-sm text-emerald-700">נשמר</span>}
+            {dirty && <span className="text-sm text-slate-500">יש שינויים שלא נשמרו</span>}
+            <button
+              type="button"
+              onClick={save}
+              disabled={!dirty || saving}
+              className="rounded-lg bg-primary px-5 py-2 text-sm font-semibold text-white disabled:opacity-40"
+            >
+              {saving ? 'שומר…' : 'שמירה'}
+            </button>
+          </div>
+        </header>
 
         {error && (
           <div className="bg-rose-50 border border-rose-200 rounded-xl p-3.5 text-sm text-rose-700 flex items-center gap-2">
@@ -184,290 +194,327 @@ export default function CheckinSettingsPage() {
           </div>
         )}
 
-        <Card title="הפעלה">
-          <div className="space-y-2">
-            {MODES.map((mode) => (
-              <label key={mode.value} className="flex items-start gap-3 cursor-pointer">
-                <input
-                  type="radio"
-                  name="mode"
-                  className="mt-1"
-                  checked={draft.mode === mode.value}
-                  onChange={() => set('mode', mode.value)}
-                />
-                <span>
-                  <span className="block text-sm font-medium text-slate-900">{mode.label}</span>
-                  <span className="block text-xs text-slate-500">{mode.sub}</span>
-                </span>
-              </label>
-            ))}
-          </div>
-          <label className="mt-4 flex items-start gap-3 border-t border-slate-100 pt-4 cursor-pointer">
-            <input type="checkbox" className="mt-1" checked={draft.dry_run} onChange={(e) => set('dry_run', e.target.checked)} />
-            <span>
-              <span className="block text-sm font-medium text-slate-900">הרצה יבשה</span>
-              <span className="block text-xs text-slate-500">
-                המערכת רושמת את מי הייתה שואלת ומתי, בלי לשלוח אף הודעה. מומלץ לפני הפעלת אתר חדש.
-              </span>
-            </span>
-          </label>
-        </Card>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <Tile
+            label="יישאלו היום"
+            value={today.to_ask}
+            sub={
+              off
+                ? 'הדיווח כבוי'
+                : !today.working_day
+                  ? 'היום אינו יום עבודה'
+                  : `מתוך ${today.employees}${dryRun ? ' · הרצה יבשה' : ''}`
+            }
+          />
+          <Tile
+            label={lastDay ? `ענו ב-${formatDay(lastDay.date)}` : 'ענו ביום האחרון'}
+            value={lastDay ? lastDay.answered : '—'}
+            sub={lastDay ? `מתוך ${lastDay.asked} שנשאלו` : 'עדיין לא נשלחו שאלות'}
+          />
+          <Tile label="ממתינים לבדיקה" value={data.needs_review} sub="ימים החודש שלא נקראו בבטחה">
+            {data.needs_review > 0 && (
+              <Link to={`/${businessCode}/live-hours`} className="text-[13px] font-semibold text-primary hover:underline">
+                לטיפול בשעות בזמן אמת
+              </Link>
+            )}
+          </Tile>
+          <Tile label="הודעות החודש" value={usage.messages.toLocaleString()} sub={`מתוך ${usage.cap.toLocaleString()}`}>
+            <div className="mt-1 h-1.5 rounded-full bg-slate-200 overflow-hidden">
+              <div className={`h-full ${usagePct >= 100 ? 'bg-rose-500' : 'bg-primary'}`} style={{ width: `${usagePct}%` }} />
+            </div>
+          </Tile>
+        </div>
 
-        <Card title="תזמון">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <Field label="שעת השאלה" hint="שעון ישראל">
-              <input type="time" className={input} value={draft.ask_time} onChange={(e) => set('ask_time', e.target.value)} />
-            </Field>
-          </div>
-          <div className="mt-4">
-            <div className="text-sm font-medium text-slate-900 mb-1.5">ימי עבודה</div>
-            <div className="flex gap-1.5">
-              {WEEKDAYS.map((day) => {
-                const on = draft.work_weekdays.includes(day.value);
+        <section className="bg-white rounded-xl border border-slate-200 p-5 flex flex-wrap gap-5">
+          <div className="flex-[3_1_420px] min-w-0">
+            <h2 className="text-base font-semibold text-slate-900 mb-2.5">את מי שואלים</h2>
+            <div className="flex flex-wrap gap-2.5">
+              {MODES.map((mode) => {
+                const on = draft.mode === mode.value;
                 return (
                   <button
-                    key={day.value}
+                    key={mode.value}
                     type="button"
                     aria-pressed={on}
-                    onClick={() =>
-                      set('work_weekdays', on ? draft.work_weekdays.filter((d) => d !== day.value) : [...draft.work_weekdays, day.value].sort())
-                    }
-                    className={`size-9 rounded-lg text-sm font-semibold border ${
-                      on ? 'bg-primary text-white border-primary' : 'bg-white text-slate-500 border-slate-300'
+                    onClick={() => set('mode', mode.value)}
+                    className={`flex-[1_1_150px] rounded-[10px] border px-3.5 py-2.5 text-start ${
+                      on ? 'border-primary ring-1 ring-primary bg-primary/5' : 'border-slate-300 bg-white hover:bg-slate-50'
                     }`}
                   >
-                    {day.label}
+                    <span className={`block text-sm font-semibold ${on ? 'text-sky-800' : 'text-slate-900'}`}>{mode.label}</span>
+                    <span className="block text-[12.5px] text-slate-500">{mode.sub}</span>
                   </button>
                 );
               })}
             </div>
-            <p className="mt-1.5 text-xs text-slate-500">ימים שסומנו כלא-עבודה בדוח ההיעדרויות (חגים) מדולגים גם כאן.</p>
           </div>
-        </Card>
-
-        <Card title="התראות ותקרת הודעות">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <Field label="ימי חוסר בחודש" hint="התראה מהמספר הזה ומעלה">
-              <NumberInput value={draft.missing_days_threshold} min={1} max={31} onChange={(v) => set('missing_days_threshold', v)} />
-            </Field>
-            <Field label="שעות ביום" hint="התראה מעל">
-              <NumberInput value={draft.daily_hours_threshold} min={1} max={24} step={0.5} onChange={(v) => set('daily_hours_threshold', v)} />
-            </Field>
-            <Field label="שעות בחודש" hint="התראה מעל">
-              <NumberInput value={draft.monthly_hours_threshold} min={1} max={744} onChange={(v) => set('monthly_hours_threshold', v)} />
-            </Field>
-          </div>
-          <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
-            <Field label="תקרת הודעות חודשית" hint="בהגעה לתקרה השליחה נעצרת">
-              <NumberInput value={draft.monthly_message_cap} min={0} max={1000000} onChange={(v) => set('monthly_message_cap', v)} />
-            </Field>
-            <div className="sm:col-span-2">
-              <div className="flex justify-between text-xs text-slate-500 mb-1">
-                <span>שימוש בחודש {data.usage.month}</span>
-                <span dir="ltr">{data.usage.messages} / {data.usage.cap}</span>
-              </div>
-              <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-                <div className={`h-full ${usagePct >= 100 ? 'bg-rose-500' : 'bg-primary'}`} style={{ width: `${usagePct}%` }} />
+          <div className="flex-[1_1_260px] min-w-0 flex items-start gap-3 lg:border-s lg:border-slate-200 lg:ps-5">
+            <Switch on={draft.dry_run} label="הרצה יבשה" onChange={(v) => set('dry_run', v)} />
+            <div>
+              <div className="text-sm font-semibold text-slate-900">הרצה יבשה</div>
+              <div className="text-[12.5px] leading-snug text-slate-500">
+                כשהיא פועלת, המערכת רק רושמת את מי הייתה שואלת. לא נשלחת אף הודעה.
               </div>
             </div>
           </div>
-        </Card>
+        </section>
 
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={save}
-            disabled={!dirty || saving}
-            className="rounded-lg bg-primary px-5 py-2 text-sm font-semibold text-white disabled:opacity-50"
-          >
-            {saving ? 'שומר…' : 'שמירת הגדרות'}
-          </button>
-          {saved && !dirty && <span className="text-sm text-emerald-600">נשמר</span>}
-          {dirty && <span className="text-sm text-slate-500">יש שינויים שלא נשמרו</span>}
-        </div>
-
-        <Card title="אתרים" sub="שינוי באתר נשמר מיד.">
-          {data.sites.length === 0 ? (
-            <p className="text-sm text-slate-500">אין אתרים פעילים.</p>
-          ) : (
-            <table className="w-full text-right text-sm">
-              <thead>
-                <tr className="text-xs text-slate-500 border-b border-slate-200">
-                  <th className="py-2 font-medium">אתר</th>
-                  <th className="py-2 font-medium">עובדים שניתן לשאול</th>
-                  <th className="py-2 font-medium">שעת שאלה לאתר</th>
-                  <th className="py-2 font-medium">מצב</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.sites.map((site) => (
-                  <tr key={site.id} className="border-b border-slate-100 last:border-0">
-                    <td className="py-2 text-slate-900">{site.name}</td>
-                    <td className="py-2 text-slate-600" dir="ltr">
-                      {site.on ? `${site.reachable} / ${site.employees}` : '—'}
-                    </td>
-                    <td className="py-2">
-                      <input
-                        type="time"
-                        className={input}
-                        defaultValue={site.ask_time ?? ''}
-                        key={`${site.id}-${site.ask_time}`}
-                        aria-label={`שעת שאלה לאתר ${site.name}`}
-                        onBlur={(e) => {
-                          const value = e.target.value || null;
-                          if (value !== site.ask_time) saveSite(site, { ask_time: value });
-                        }}
-                      />
-                    </td>
-                    <td className="py-2">
-                      <label className="inline-flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={site.on}
-                          disabled={data.settings.mode === 'OFF'}
-                          onChange={(e) => saveSite(site, { enabled: e.target.checked })}
-                        />
-                        <span className={site.on ? 'text-emerald-700' : 'text-slate-500'}>{site.on ? 'פעיל' : 'כבוי'}</span>
-                      </label>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          {data.settings.mode === 'OFF' && (
-            <p className="mt-2 text-xs text-slate-500">כדי להפעיל אתרים יש לבחור קודם מצב הפעלה ולשמור.</p>
-          )}
-        </Card>
-
-        <Card title="מי יישאל היום" sub="בדיקה בלבד: לא נשלח ולא נרשם דבר.">
-          <button type="button" onClick={loadPreview} className="rounded-lg border border-slate-300 bg-white px-4 py-1.5 text-sm font-medium text-slate-700">
-            הצג
-          </button>
-          {preview && (
-            <div className="mt-3 text-sm">
-              {!preview.working_day ? (
-                <p className="text-slate-600">היום אינו יום עבודה: לא נשלחות שאלות.</p>
-              ) : preview.employees.length === 0 ? (
-                <p className="text-slate-600">אין עובדים באתרים פעילים.</p>
+        <div className="flex flex-wrap items-start gap-4">
+          <div className="flex-[2_1_560px] min-w-0 space-y-4">
+            <Card title="אתרים" sub="שינוי באתר נשמר מיד.">
+              {data.sites.length === 0 ? (
+                <p className="text-sm text-slate-500">אין אתרים פעילים.</p>
               ) : (
-                <>
-                  <p className="text-slate-900 font-medium">
-                    {preview.to_ask} עובדים יישאלו{preview.dry_run ? ' (הרצה יבשה: בפועל לא תישלח הודעה)' : ''}
-                  </p>
-                  <ul className="mt-2 max-h-64 overflow-y-auto divide-y divide-slate-100">
-                    {preview.employees.map((row) => (
-                      <li key={row.employee_id} className="py-1.5 flex justify-between gap-3">
-                        <span className="text-slate-900">
-                          {row.full_name} <span className="text-slate-400">· {siteNames.get(row.site_id) ?? ''}</span>
-                        </span>
-                        <span className={row.action === 'ASK' ? 'text-slate-600' : 'text-amber-700'}>
-                          {row.action === 'ASK' ? <span dir="ltr">{row.ask_time}</span> : REASONS[row.action]}
-                          {row.prompt && row.action === 'ASK' && (
-                            <span
-                              className={`ms-2 ${row.prompt.status === 'FAILED' ? 'text-red-700' : row.prompt.status === 'SENT' ? 'text-emerald-700' : 'text-slate-500'}`}
-                              title={row.prompt.last_error ?? undefined}
-                            >
-                              · {promptLabel(row.prompt)}
-                            </span>
-                          )}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[560px] text-right text-sm">
+                    <thead>
+                      <tr className="text-[12.5px] text-slate-500 border-b border-slate-200">
+                        <th className="py-2 font-medium">אתר</th>
+                        <th className="py-2 font-medium">מצב</th>
+                        <th className="py-2 font-medium">שעת שאלה</th>
+                        <th className="py-2 font-medium">ניתן לשאול</th>
+                        <th className="py-2 font-medium">{lastDay ? `ענו ב-${formatDay(lastDay.date)}` : 'ענו'}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.sites.map((site) => (
+                        <tr key={site.id} className="border-b border-slate-100 last:border-0">
+                          <td className="py-2.5 font-medium text-slate-900">{site.name}</td>
+                          <td className="py-2.5">
+                            <div className="flex items-center gap-2.5">
+                              <Switch
+                                on={site.on}
+                                label={site.name}
+                                disabled={data.settings.mode === 'OFF'}
+                                onChange={(v) => saveSite(site, { enabled: v })}
+                              />
+                              <span className={`text-[13px] font-medium ${site.on ? 'text-emerald-700' : 'text-slate-500'}`}>
+                                {site.on ? 'פעיל' : 'כבוי'}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-2.5">
+                            <input
+                              type="time"
+                              className={input}
+                              defaultValue={site.ask_time ?? ''}
+                              key={`${site.id}-${site.ask_time}`}
+                              aria-label={`שעת שאלה לאתר ${site.name}`}
+                              onBlur={(e) => {
+                                const value = e.target.value || null;
+                                if (value !== site.ask_time) saveSite(site, { ask_time: value });
+                              }}
+                            />
+                          </td>
+                          <td className="py-2.5 text-slate-600" dir="ltr">
+                            {site.on ? `${site.reachable} / ${site.employees}` : '—'}
+                          </td>
+                          <td className="py-2.5 text-slate-600" dir="ltr">
+                            {site.last_day ? `${site.last_day.answered} / ${site.last_day.asked}` : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
-            </div>
-          )}
-        </Card>
+              <p className="mt-2.5 text-[12.5px] text-slate-500">
+                {data.settings.mode === 'OFF'
+                  ? 'כדי להפעיל אתרים יש לבחור קודם מצב הפעלה ולשמור.'
+                  : `שעת שאלה ריקה = שעת ברירת המחדל של החשבון (${data.settings.ask_time}).`}
+              </p>
+            </Card>
 
-        <Card title="תשובות אחרונות" sub="מה העובדים ענו, ואיך המערכת קראה את התשובה.">
-          <div className="mb-2">
-            <button type="button" onClick={loadReplies} className="text-sm font-medium text-primary hover:underline">
-              רענון
-            </button>
+            <Card
+              title="תשובות אחרונות"
+              sub="מה העובד כתב ומה נרשם בעקבות זה."
+              action={
+                <button type="button" onClick={loadReplies} className="text-[13px] font-semibold text-primary hover:underline">
+                  רענון
+                </button>
+              }
+            >
+              {!replies || replies.length === 0 ? (
+                <p className="text-sm text-slate-500">עדיין אין תשובות.</p>
+              ) : (
+                <div className="max-h-[420px] overflow-auto">
+                  <table className="w-full min-w-[560px] text-right text-sm">
+                    <thead>
+                      <tr className="text-[12.5px] text-slate-500 border-b border-slate-200">
+                        <th className="py-2 font-medium">עובד</th>
+                        <th className="py-2 font-medium">יום</th>
+                        <th className="py-2 font-medium">מה נכתב</th>
+                        <th className="py-2 font-medium">מה נרשם</th>
+                        <th className="py-2 font-medium">תוצאה</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {replies.map((reply) => {
+                        const outcome = OUTCOMES[reply.outcome ?? ''] ?? { label: reply.outcome ?? '—', tone: 'bg-slate-100 text-slate-600' };
+                        const recorded = reply.recorded && reply.outcome === 'RECORDED' ? recordedLabel(reply.recorded) : '';
+                        return (
+                          <tr key={reply.id} className="border-b border-slate-100 last:border-0 align-top">
+                            <td className="py-2.5 pe-2 font-medium text-slate-900">{reply.full_name ?? '—'}</td>
+                            <td className="py-2.5 pe-2 text-slate-500">{reply.work_date ? formatDay(reply.work_date) : '—'}</td>
+                            <td className="py-2.5 pe-2 text-slate-600 break-words max-w-[260px]">
+                              <div dir="auto">
+                                {reply.text ?? EVENT_LABELS[reply.event_type] ?? (reply.media_type ? `(${reply.media_type})` : '—')}
+                              </div>
+                              {reply.why && reply.outcome !== 'RECORDED' && (
+                                <div dir="auto" className="mt-0.5 text-xs text-slate-500">{reply.why}</div>
+                              )}
+                            </td>
+                            <td className="py-2.5 pe-2 text-slate-900">{recorded ? <span dir="ltr">{recorded}</span> : '—'}</td>
+                            <td className="py-2.5"><span className={`${chip} ${outcome.tone}`}>{outcome.label}</span></td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
           </div>
-          {!replies || replies.length === 0 ? (
-            <p className="text-sm text-slate-500">עדיין אין תשובות.</p>
-          ) : (
-            <ul className="max-h-96 overflow-y-auto divide-y divide-slate-100 text-sm">
-              {replies.map((reply) => {
-                const outcome = OUTCOMES[reply.outcome ?? ''] ?? { label: reply.outcome ?? '—', tone: 'text-slate-500' };
-                return (
-                  <li key={reply.id} className="py-2">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-slate-900">
-                        {reply.full_name ?? '—'}
-                        {reply.work_date && <span className="text-slate-400"> · {formatDay(reply.work_date)}</span>}
-                      </span>
-                      <span className={`shrink-0 font-medium ${outcome.tone}`}>
-                        {outcome.label}
-                        {reply.recorded && reply.outcome === 'RECORDED' && (
-                          <span dir="ltr" className="ms-2 font-normal text-slate-700">{recordedLabel(reply.recorded)}</span>
-                        )}
-                      </span>
-                    </div>
-                    <div dir="auto" className="mt-0.5 text-slate-600 break-words">
-                      {reply.text ?? EVENT_LABELS[reply.event_type] ?? (reply.media_type ? `(${reply.media_type})` : '—')}
-                    </div>
-                    {reply.why && reply.outcome !== 'RECORDED' && (
-                      <div dir="auto" className="mt-0.5 text-xs text-slate-400">{reply.why}</div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </Card>
 
-        <Card title="עובדים שלא ניתן לפנות אליהם" sub="באתרים פעילים בלבד.">
-          {data.not_reachable.length === 0 ? (
-            <p className="text-sm text-slate-500">אין.</p>
-          ) : (
-            <ul className="divide-y divide-slate-100 text-sm">
-              {data.not_reachable.map((row) => (
-                <li key={row.employee_id} className="py-2 flex items-center justify-between gap-3">
-                  <span className="text-slate-900">
-                    {row.full_name} <span className="text-slate-400">· {siteNames.get(row.site_id) ?? ''}</span>
-                  </span>
-                  <span className="flex items-center gap-3">
-                    <span className="text-amber-700">{REASONS[row.action]}</span>
-                    {row.action === 'PAUSED' && (
-                      <button
-                        type="button"
-                        className="text-primary font-medium"
-                        onClick={() => run(() => setCheckinEmployeePaused(row.employee_id, false), 'חידוש השליחה נכשל')}
-                      >
-                        חידוש
-                      </button>
-                    )}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
+          <div className="flex-[1_1_300px] min-w-0 space-y-4">
+            <Card
+              title="דורש טיפול"
+              sub={
+                data.not_reachable.length === 0
+                  ? 'כל העובדים באתרים הפעילים ניתנים לפנייה.'
+                  : `${data.not_reachable.length} עובדים באתרים פעילים לא יישאלו.`
+              }
+            >
+              {data.not_reachable.length > 0 && (
+                <ul className="max-h-[320px] overflow-y-auto divide-y divide-slate-100 -mt-1">
+                  {data.not_reachable.map((row) => (
+                    <li key={row.employee_id} className="py-2 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-slate-900 truncate">{row.full_name}</div>
+                        <div className="text-[12.5px] text-slate-500">
+                          {siteNames.get(row.site_id) ?? ''} · {REASONS[row.action]}
+                        </div>
+                      </div>
+                      {row.action === 'PAUSED' && (
+                        <button
+                          type="button"
+                          className="shrink-0 rounded-lg border border-slate-300 bg-white px-3 py-1 text-[13px] font-semibold text-primary hover:bg-slate-50"
+                          onClick={() => run(() => setCheckinEmployeePaused(row.employee_id, false), 'חידוש השליחה נכשל')}
+                        >
+                          חידוש
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+
+            <Card title="מתי שואלים">
+              <Row label="שעת השאלה" hint="שעון ישראל, בסוף המשמרת">
+                <input type="time" className={input} value={draft.ask_time} onChange={(e) => set('ask_time', e.target.value)} />
+              </Row>
+              <div className="mt-2 text-sm font-medium text-slate-900 mb-2">ימי עבודה</div>
+              <div className="flex flex-wrap gap-1.5">
+                {WEEKDAYS.map((day) => {
+                  const on = draft.work_weekdays.includes(day.value);
+                  return (
+                    <button
+                      key={day.value}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() =>
+                        set('work_weekdays', on ? draft.work_weekdays.filter((d) => d !== day.value) : [...draft.work_weekdays, day.value].sort())
+                      }
+                      className={`size-9 rounded-lg text-sm font-semibold border ${
+                        on ? 'bg-primary text-white border-primary' : 'bg-white text-slate-500 border-slate-300'
+                      }`}
+                    >
+                      {day.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-2 text-[12.5px] text-slate-500">חגים שסומנו בדוח ההיעדרויות מדולגים.</p>
+            </Card>
+
+            <Card title="התראות ותקרה">
+              <Row label="ימי חוסר בחודש" hint="התראה מהמספר הזה">
+                <NumberInput value={draft.missing_days_threshold} min={1} max={31} onChange={(v) => set('missing_days_threshold', v)} />
+              </Row>
+              <Row label="שעות ביום" hint="התראה מעל">
+                <NumberInput value={draft.daily_hours_threshold} min={1} max={24} step={0.5} onChange={(v) => set('daily_hours_threshold', v)} />
+              </Row>
+              <Row label="שעות בחודש" hint="התראה מעל">
+                <NumberInput value={draft.monthly_hours_threshold} min={1} max={744} onChange={(v) => set('monthly_hours_threshold', v)} />
+              </Row>
+              <div className="mt-1.5 border-t border-slate-100 pt-1.5">
+                <Row label="תקרת הודעות חודשית" hint="בהגעה לתקרה השליחה נעצרת">
+                  <NumberInput value={draft.monthly_message_cap} min={0} max={1000000} onChange={(v) => set('monthly_message_cap', v)} />
+                </Row>
+              </div>
+            </Card>
+          </div>
+        </div>
       </div>
     </div>
   );
 }
 
-function Card({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
+function Tile({ label, value, sub, children }: { label: string; value: ReactNode; sub: string; children?: ReactNode }) {
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 px-4 py-3.5">
+      <div className="text-[13px] font-medium text-slate-600">{label}</div>
+      <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2">
+        <span className="text-3xl font-bold leading-tight text-slate-900">{value}</span>
+        <span className="text-[13px] text-slate-500">{sub}</span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Switch({ on, label, disabled, onChange }: { on: boolean; label: string; disabled?: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!on)}
+      className={`shrink-0 flex h-6 w-10 items-center rounded-full p-[3px] transition-colors disabled:opacity-50 ${
+        on ? 'bg-primary justify-end' : 'bg-slate-300 justify-start'
+      }`}
+    >
+      <span className="block size-[18px] rounded-full bg-white shadow-sm" />
+    </button>
+  );
+}
+
+function Card({ title, sub, action, children }: { title: string; sub?: string; action?: ReactNode; children: ReactNode }) {
   return (
     <section className="bg-white rounded-xl border border-slate-200 p-5">
-      <h2 className="text-base font-semibold text-slate-900">{title}</h2>
-      {sub && <p className="text-xs text-slate-500 mt-0.5">{sub}</p>}
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900">{title}</h2>
+          {sub && <p className="text-[13px] text-slate-500 mt-0.5">{sub}</p>}
+        </div>
+        {action}
+      </div>
       <div className="mt-3">{children}</div>
     </section>
   );
 }
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <label className="block">
-      <span className="block text-sm font-medium text-slate-900 mb-1">{label}</span>
+    <label className="flex items-center justify-between gap-3 py-2">
+      <span>
+        <span className="block text-sm font-medium text-slate-900">{label}</span>
+        {hint && <span className="block text-[12.5px] text-slate-500">{hint}</span>}
+      </span>
       {children}
-      {hint && <span className="block text-xs text-slate-500 mt-1">{hint}</span>}
     </label>
   );
 }

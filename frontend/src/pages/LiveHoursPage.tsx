@@ -159,7 +159,7 @@ export default function LiveHoursPage() {
           <div>
             <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
               שעות בזמן אמת
-              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Beta</span>
+              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">בטא</span>
             </h1>
             <p className="text-sm text-slate-500 mt-1">
               מה שהעובדים דיווחו ב-WhatsApp החודש, מול מה שמופיע בדוח הסיכום. הדיווחים אינם משנים את הדוחות.

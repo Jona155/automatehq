@@ -2,7 +2,7 @@
 import os
 import unittest
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from unittest.mock import patch
 
 from dotenv import load_dotenv
@@ -334,6 +334,24 @@ class CheckinFoundationTests(unittest.TestCase):
         self.assertEqual(listed, {'Carl': 'NO_PHONE', 'Dana': 'SHARED_PHONE'})
         north = next(s for s in self._get('/settings').get_json()['data']['sites'] if s['id'] == str(self.north.id))
         self.assertEqual((north['employees'], north['reachable']), (4, 2))
+
+    def test_settings_show_the_day_up_front(self):
+        self._turn_on()
+        data = self._get('/settings').get_json()['data']
+        self.assertEqual(data['today']['employees'], 4)
+        self.assertEqual(data['today']['to_ask'], 2 if data['today']['working_day'] else 0)
+        self.assertEqual((data['last_day'], data['needs_review']), (None, 0))
+        day = scheduler.local_now().date() - timedelta(days=1)
+        for employee, status, dry in ((self.alice, 'ANSWERED', False), (self.bob, 'NO_REPLY', False),
+                                      (self.twin_a, 'PLANNED', True)):
+            db.session.add(CheckinPrompt(business_id=self.business_id, employee_id=employee.id, site_id=self.north.id,
+                                         work_date=day, status=status, dry_run=dry))
+        db.session.commit()
+        data = self._get('/settings').get_json()['data']
+        self.assertEqual(data['last_day'], {'date': day.isoformat(), 'asked': 2, 'answered': 1})
+        sites = {s['id']: s['last_day'] for s in data['sites']}
+        self.assertEqual(sites[str(self.north.id)], {'asked': 2, 'answered': 1})
+        self.assertIsNone(sites[str(self.south.id)])
 
 
 if __name__ == '__main__':

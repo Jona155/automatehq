@@ -12,7 +12,12 @@ from flask import Blueprint, g, request
 
 from ..auth_utils import role_required, token_required
 from ..extensions import db
-from ..models.checkins import CheckinDayReport, CheckinEmployeeState, CheckinMessage, CheckinPrompt
+from sqlalchemy import case, func
+
+from ..models.checkins import (
+    PROMPT_ANSWERED, PROMPT_NO_REPLY, PROMPT_SENT, REPORT_NEEDS_REVIEW,
+    CheckinDayReport, CheckinEmployeeState, CheckinMessage, CheckinPrompt,
+)
 from ..models.sites import Employee
 from ..services import checkins
 from ..services.checkins import live_view, scheduler
@@ -89,10 +94,33 @@ def _decision_json(decision):
     }
 
 
+_ASKED = (PROMPT_SENT, PROMPT_ANSWERED, PROMPT_NO_REPLY)
+
+
+def _last_asked_day(today):
+    """The latest day before today on which questions really went out, and per
+    site how many were asked and how many answered. ``(None, {})`` when none."""
+    asked = [CheckinPrompt.business_id == g.business_id, CheckinPrompt.dry_run.is_(False),
+             CheckinPrompt.status.in_(_ASKED)]
+    day = db.session.query(func.max(CheckinPrompt.work_date)).filter(
+        *asked, CheckinPrompt.work_date < today).scalar()
+    if day is None:
+        return None, {}
+    counts = db.session.query(
+        CheckinPrompt.site_id, func.count(CheckinPrompt.id),
+        func.sum(case((CheckinPrompt.status == PROMPT_ANSWERED, 1), else_=0)),
+    ).filter(*asked, CheckinPrompt.work_date == day).group_by(CheckinPrompt.site_id).all()
+    return day, {site_id: {'asked': int(n), 'answered': int(answered or 0)} for site_id, n, answered in counts}
+
+
 def _settings_payload():
     settings = cfg.get_or_create_settings(g.business_id)
     rows = cfg.site_rows(g.business_id)
     today = scheduler.local_now().date()
+    last_day, last_by_site = _last_asked_day(today)
+    needs_review = CheckinDayReport.query.filter_by(
+        business_id=g.business_id, state=REPORT_NEEDS_REVIEW, processing_month=today.replace(day=1)).count()
+    working_day = scheduler.is_working_day(settings, today)
     decisions = scheduler.decide_day(settings, today, check_calendar=False)
     per_site = {}
     for decision in decisions:
@@ -103,6 +131,7 @@ def _settings_payload():
     for site in cfg.candidate_sites(g.business_id):
         item = cfg.site_json(site, settings, rows.get(site.id))
         item.update(per_site.get(site.id, {'employees': 0, 'reachable': 0}))
+        item['last_day'] = last_by_site.get(site.id)
         sites.append(item)
     db.session.commit()  # keeps a first-time settings row
     return {
@@ -114,6 +143,19 @@ def _settings_payload():
             'cap': settings.monthly_message_cap,
         },
         'not_reachable': [_decision_json(d) for d in decisions if d.action != scheduler.ASK],
+        # What the page shows up front.
+        'today': {
+            'date': today.isoformat(),
+            'working_day': working_day,
+            'employees': len(decisions),
+            'to_ask': sum(d.action == scheduler.ASK for d in decisions) if working_day else 0,
+        },
+        'last_day': None if last_day is None else {
+            'date': last_day.isoformat(),
+            'asked': sum(c['asked'] for c in last_by_site.values()),
+            'answered': sum(c['answered'] for c in last_by_site.values()),
+        },
+        'needs_review': needs_review,
     }
 
 
