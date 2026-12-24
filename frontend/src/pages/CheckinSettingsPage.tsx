@@ -77,6 +77,8 @@ export default function CheckinSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [siteQuery, setSiteQuery] = useState('');
+  const [onlyOn, setOnlyOn] = useState(false);
 
   const apply = (next: CheckinSettingsPayload) => {
     setData(next);
@@ -141,6 +143,10 @@ export default function CheckinSettingsPage() {
   const { usage, today, last_day: lastDay } = data;
   const usagePct = usage.cap > 0 ? Math.min(100, Math.round((usage.messages / usage.cap) * 100)) : 100;
   const sitesOn = data.sites.filter((s) => s.on).length;
+  const query = siteQuery.trim().toLowerCase();
+  const shownSites = data.sites.filter(
+    (s) => (!onlyOn || s.on) && (!query || s.name.toLowerCase().includes(query)),
+  );
   const off = data.settings.mode === 'OFF' || sitesOn === 0;
   const dryRun = data.settings.dry_run;
 
@@ -265,21 +271,55 @@ export default function CheckinSettingsPage() {
               {data.sites.length === 0 ? (
                 <p className="text-sm text-slate-500">אין אתרים פעילים.</p>
               ) : (
-                <div className="overflow-x-auto">
+                <>
+                <div className="mb-3 flex flex-wrap items-center gap-2.5">
+                  <div className="relative flex-[1_1_220px]">
+                    <span className="material-symbols-outlined pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-[18px] text-slate-400" aria-hidden>
+                      search
+                    </span>
+                    <input
+                      type="search"
+                      value={siteQuery}
+                      onChange={(e) => setSiteQuery(e.target.value)}
+                      placeholder="חיפוש אתר"
+                      aria-label="חיפוש אתר"
+                      className={`${input} w-full ps-9`}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    aria-pressed={onlyOn}
+                    onClick={() => setOnlyOn(!onlyOn)}
+                    className={`rounded-lg border px-3 py-1.5 text-[13px] font-semibold ${
+                      onlyOn ? 'border-primary bg-primary/5 text-sky-800' : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    רק פעילים ({sitesOn})
+                  </button>
+                  <span className="text-[12.5px] text-slate-500">
+                    {shownSites.length === data.sites.length
+                      ? `${data.sites.length} אתרים`
+                      : `${shownSites.length} מתוך ${data.sites.length} אתרים`}
+                  </span>
+                </div>
+                {shownSites.length === 0 ? (
+                  <p className="py-6 text-center text-sm text-slate-500">לא נמצאו אתרים מתאימים.</p>
+                ) : (
+                <div className="max-h-[380px] overflow-auto rounded-lg border border-slate-100">
                   <table className="w-full min-w-[560px] text-right text-sm">
-                    <thead>
-                      <tr className="text-[12.5px] text-slate-500 border-b border-slate-200">
-                        <th className="py-2 font-medium">אתר</th>
+                    <thead className="sticky top-0 z-10 bg-white shadow-[0_1px_0_0_#e2e8f0]">
+                      <tr className="text-[12.5px] text-slate-500">
+                        <th className="py-2 ps-3 font-medium">אתר</th>
                         <th className="py-2 font-medium">מצב</th>
                         <th className="py-2 font-medium">שעת שאלה</th>
                         <th className="py-2 font-medium">ניתן לשאול</th>
-                        <th className="py-2 font-medium">{lastDay ? `ענו ב-${formatDay(lastDay.date)}` : 'ענו'}</th>
+                        <th className="py-2 pe-3 font-medium">{lastDay ? `ענו ב-${formatDay(lastDay.date)}` : 'ענו'}</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {data.sites.map((site) => (
+                      {shownSites.map((site) => (
                         <tr key={site.id} className="border-b border-slate-100 last:border-0">
-                          <td className="py-2.5 font-medium text-slate-900">{site.name}</td>
+                          <td className="py-2.5 ps-3 font-medium text-slate-900">{site.name}</td>
                           <td className="py-2.5">
                             <div className="flex items-center gap-2.5">
                               <Switch
@@ -309,7 +349,7 @@ export default function CheckinSettingsPage() {
                           <td className="py-2.5 text-slate-600" dir="ltr">
                             {site.on ? `${site.reachable} / ${site.employees}` : '—'}
                           </td>
-                          <td className="py-2.5 text-slate-600" dir="ltr">
+                          <td className="py-2.5 pe-3 text-slate-600" dir="ltr">
                             {site.last_day ? `${site.last_day.answered} / ${site.last_day.asked}` : '—'}
                           </td>
                         </tr>
@@ -317,6 +357,8 @@ export default function CheckinSettingsPage() {
                     </tbody>
                   </table>
                 </div>
+                )}
+                </>
               )}
               <p className="mt-2.5 text-[12.5px] text-slate-500">
                 {data.settings.mode === 'OFF'
