@@ -10,7 +10,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 const SIDEBAR_WIDTH_EXPANDED = 'w-64';
 const SIDEBAR_WIDTH_COLLAPSED = 'w-16';
 
-type SectionKey = 'ops' | 'integ' | 'admin';
+type SectionKey = 'ops' | 'checkins' | 'integ' | 'admin';
 type GroupKey = 'cards' | 'people' | 'sites' | 'sync';
 
 const ROLE_LABEL: Record<string, string> = {
@@ -147,9 +147,10 @@ interface SectionHeaderProps {
   title: string;
   open: boolean;
   onToggle: () => void;
+  badge?: string;
 }
 
-function SectionHeader({ title, open, onToggle }: SectionHeaderProps) {
+function SectionHeader({ title, open, onToggle, badge }: SectionHeaderProps) {
   return (
     <button
       type="button"
@@ -163,6 +164,11 @@ function SectionHeader({ title, open, onToggle }: SectionHeaderProps) {
         expand_more
       </span>
       <span className="text-start">{title}</span>
+      {badge && (
+        <span className="ms-2 rounded-full bg-amber-100 px-1.5 py-px text-[10px] font-bold tracking-normal text-amber-800">
+          {badge}
+        </span>
+      )}
     </button>
   );
 }
@@ -179,6 +185,7 @@ export default function Sidebar() {
 
   const [sectionsOpen, setSectionsOpen] = useState<Record<SectionKey, boolean>>({
     ops: true,
+    checkins: true,
     integ: true,
     admin: true,
   });
@@ -312,9 +319,6 @@ export default function Sidebar() {
         {(collapsed || sectionsOpen.ops) && (
           <div className="space-y-0.5">
             <NavRow to={`${base}/dashboard`} icon="dashboard" label="לוח בקרה" collapsed={collapsed} />
-            {checkins.can_view && (
-              <NavRow to={`${base}/live-hours`} icon="schedule" label="שעות בזמן אמת (Beta)" collapsed={collapsed} />
-            )}
             {showAnalytics && (
               <NavRow to={`${base}/analytics`} icon="monitoring" label="ביצועים" collapsed={collapsed} />
             )}
@@ -325,6 +329,25 @@ export default function Sidebar() {
           </div>
         )}
 
+        {/* ─── דיווח יומי (בטא) ─── */}
+        {(checkins.can_view || checkins.can_configure) && (
+          <>
+            {!collapsed && (
+              <SectionHeader title="דיווח יומי" badge="בטא" open={sectionsOpen.checkins} onToggle={() => toggleSection('checkins')} />
+            )}
+            {(collapsed || sectionsOpen.checkins) && (
+              <div className="space-y-0.5">
+                {checkins.can_view && (
+                  <NavRow to={`${base}/live-hours`} icon="schedule" label="שעות בזמן אמת" collapsed={collapsed} />
+                )}
+                {checkins.can_configure && (
+                  <NavRow to={`${base}/settings/checkins`} icon="tune" label="הגדרות דיווח" collapsed={collapsed} />
+                )}
+              </div>
+            )}
+          </>
+        )}
+
         {/* ─── אינטגרציות ─── */}
         {!collapsed && (
           <SectionHeader title="אינטגרציות" open={sectionsOpen.integ} onToggle={() => toggleSection('integ')} />
@@ -333,9 +356,6 @@ export default function Sidebar() {
           <div className="space-y-0.5">
             <NavRow to={`${base}/settings/whatsapp`} icon="chat" label="WhatsApp" collapsed={collapsed} />
             <NavRow to={`${base}/settings/telegram`} icon="send" label="Telegram" collapsed={collapsed} />
-            {checkins.can_configure && (
-              <NavRow to={`${base}/settings/checkins`} icon="schedule_send" label="דיווח יומי (Beta)" collapsed={collapsed} />
-            )}
           </div>
         )}
 

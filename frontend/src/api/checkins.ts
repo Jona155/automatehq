@@ -38,6 +38,8 @@ export interface CheckinSite {
   ask_time: string | null;
   employees: number;
   reachable: number;
+  /** The latest day questions went out: asked and answered at this site; null when none were. */
+  last_day: { asked: number; answered: number } | null;
 }
 
 export type CheckinAction = 'ASK' | 'NO_PHONE' | 'SHARED_PHONE' | 'PAUSED' | 'NOT_WORKING' | 'CAP';
@@ -56,6 +58,12 @@ export interface CheckinSettingsPayload {
   sites: CheckinSite[];
   usage: { month: string; messages: number; cap: number };
   not_reachable: CheckinEmployeeDecision[];
+  /** Today (Israel time): employees of the sites that are on, and how many will be asked. */
+  today: { date: string; working_day: boolean; employees: number; to_ask: number };
+  /** The latest day before today on which questions went out; null when none did. */
+  last_day: { date: string; asked: number; answered: number } | null;
+  /** Days of this month waiting for an admin's decision. */
+  needs_review: number;
 }
 
 export interface CheckinPreview {
