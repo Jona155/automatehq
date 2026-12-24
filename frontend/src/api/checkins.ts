@@ -67,6 +67,30 @@ export interface CheckinPreview {
   employees: CheckinEmployeeDecision[];
 }
 
+export interface CheckinReply {
+  id: string;
+  employee_id: string | null;
+  full_name: string | null;
+  work_date: string | null;
+  received_at: string | null;
+  event_type: 'message' | 'edit' | 'delete' | 'reaction';
+  media_type: string | null;
+  text: string | null;
+  outcome: string | null;
+  why: string | null;
+  recorded: {
+    state: 'CONFIRMED' | 'NEEDS_REVIEW' | 'APPROVED';
+    from_time: string | null;
+    to_time: string | null;
+    total_hours: number | null;
+    day_status: string | null;
+  } | null;
+}
+
+export async function getCheckinReplies(): Promise<CheckinReply[]> {
+  return (await client.get<Envelope<{ replies: CheckinReply[] }>>('/checkins/replies')).data.data.replies;
+}
+
 export type CheckinSiteUpdate = Partial<Pick<CheckinSite, 'enabled' | 'ask_time'>>;
 
 export async function getCheckinStatus(): Promise<CheckinStatus> {
@@ -92,4 +116,97 @@ export async function getCheckinPreview(date?: string): Promise<CheckinPreview> 
 export async function setCheckinEmployeePaused(employeeId: string, paused: boolean): Promise<CheckinSettingsPayload> {
   const action = paused ? 'pause' : 'resume';
   return (await client.post<Envelope<CheckinSettingsPayload>>(`/checkins/employees/${employeeId}/${action}`)).data.data;
+}
+
+// --- live hours -----------------------------------------------------------------
+export type LiveCellState =
+  | 'SELF' | 'APPROVED' | 'MATCH' | 'DIFFERENT' | 'REPORT_ONLY'
+  | 'NO_ANSWER' | 'WAITING' | 'NEEDS_REVIEW' | 'NOT_SENT' | 'OTHER_SITE';
+
+export interface LiveSelfValue {
+  from_time: string | null;
+  to_time: string | null;
+  hours: number | null;
+  /** SICK / VACATION / NOT_WORKED */
+  status: string | null;
+  state: 'CONFIRMED' | 'NEEDS_REVIEW' | 'APPROVED';
+  /** What the employee wrote. */
+  text: string | null;
+  edited_by_admin: boolean;
+}
+
+export interface LiveCell {
+  day: number;
+  state: LiveCellState;
+  self?: LiveSelfValue;
+  /** What the Summary report shows for this day. */
+  report?: { hours: number | null; status: string | null };
+}
+
+export interface LiveEmployeeRow {
+  employee_id: string;
+  full_name: string;
+  passport_id: string | null;
+  is_active: boolean;
+  paused: boolean;
+  self_hours: number;
+  report_hours: number;
+  cells: LiveCell[];
+}
+
+export interface LiveAlert {
+  employee_id: string;
+  full_name: string;
+  kind: 'MISSING_DAYS' | 'LONG_DAY' | 'MONTH_HOURS' | 'NOT_ANSWERING';
+  count?: number;
+  days?: number[];
+  hours?: number;
+}
+
+export interface LiveMonth {
+  site: { id: string; name: string };
+  month: string;
+  days_in_month: number;
+  today: string;
+  /** Python weekday (Monday=0) of each day of the month. */
+  weekdays: number[];
+  work_weekdays: number[];
+  reports_available: boolean;
+  employees: LiveEmployeeRow[];
+  counts: Record<LiveCellState, number>;
+  tiles: {
+    asked_today: number;
+    answered_today: number;
+    self_hours: number;
+    employees_with_alerts: number;
+    to_decide: number;
+  };
+  alerts: LiveAlert[];
+  review: { employee_id: string; full_name: string; day: number; text: string | null }[];
+  thresholds: { daily_hours: number; monthly_hours: number; missing_days: number };
+  status_labels: Record<string, string>;
+  can_edit: boolean;
+}
+
+export interface LiveDayUpdate {
+  site_id: string;
+  employee_id: string;
+  /** YYYY-MM-DD */
+  date: string;
+  from_time?: string;
+  to_time?: string;
+  day_status?: string;
+  clear?: boolean;
+}
+
+export async function getLiveSites(): Promise<{ id: string; name: string }[]> {
+  return (await client.get<Envelope<{ sites: { id: string; name: string }[] }>>('/checkins/live/sites')).data.data.sites;
+}
+
+export async function getLiveMonth(siteId: string, month: string): Promise<LiveMonth> {
+  return (await client.get<Envelope<LiveMonth>>('/checkins/live', { params: { site_id: siteId, month } })).data.data;
+}
+
+export async function setLiveDay(update: LiveDayUpdate): Promise<LiveMonth> {
+  return (await client.put<Envelope<LiveMonth>>('/checkins/live/day', update)).data.data;
 }

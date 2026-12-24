@@ -13,7 +13,7 @@ from .report_adjustments import ReportAdjustment, ReportNote, ReportRevision
 from .drive import DriveFile
 from .checkins import (
     CheckinSettings, CheckinSiteSettings, CheckinEmployeeState, CheckinPrompt,
-    CheckinMessage, CheckinDayReport, CheckinCardConflict,
+    CheckinMessage, CheckinDayReport, CheckinCardConflict, CheckinChannelState,
 )
 
 __all__ = [
@@ -49,4 +49,5 @@ __all__ = [
     'CheckinMessage',
     'CheckinDayReport',
     'CheckinCardConflict',
+    'CheckinChannelState',
 ]

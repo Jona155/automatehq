@@ -118,6 +118,8 @@ class CheckinPrompt(db.Model):
     answered_at = db.Column(db.DateTime(timezone=True), nullable=True)
     channel = db.Column(db.Text, nullable=True)
     provider_message_id = db.Column(db.Text, nullable=True)
+    # The chat the question went to: a reply is matched to its prompt by this.
+    chat_id = db.Column(db.Text, nullable=True)
     clarifications_asked = db.Column(db.SmallInteger, nullable=False, default=0, server_default='0')
     last_error = db.Column(db.Text, nullable=True)
     created_at = db.Column(db.DateTime(timezone=True), default=utc_now)
@@ -126,6 +128,7 @@ class CheckinPrompt(db.Model):
     __table_args__ = (
         UniqueConstraint('employee_id', 'work_date', name='uq_checkin_prompts_employee_date'),
         Index('ix_checkin_prompts_business_date', 'business_id', 'work_date'),
+        Index('ix_checkin_prompts_chat', 'chat_id'),
     )
 
 
@@ -140,6 +143,11 @@ class CheckinMessage(db.Model):
     provider_message_id = db.Column(db.Text, unique=True, nullable=False)
     sender = db.Column(db.Text, nullable=True)
     text = db.Column(db.Text, nullable=True)
+    # message / edit / delete / reaction, and the message an edit, deletion or reaction is about.
+    event_type = db.Column(db.Text, nullable=False, default='message', server_default='message')
+    target_message_id = db.Column(db.Text, nullable=True)
+    quoted_message_id = db.Column(db.Text, nullable=True)
+    media_type = db.Column(db.Text, nullable=True)
     received_at = db.Column(db.DateTime(timezone=True), nullable=True)
     model_reading = db.Column(JSONB, nullable=True)
     code_reading = db.Column(JSONB, nullable=True)
@@ -186,6 +194,15 @@ class CheckinDayReport(db.Model):
         UniqueConstraint('employee_id', 'processing_month', 'day_of_month', name='uq_checkin_day_reports_employee_day'),
         Index('ix_checkin_day_reports_business_month', 'business_id', 'processing_month'),
     )
+
+
+class CheckinChannelState(db.Model):
+    """How far the reply feed of a channel has been read (the listener's cursor)."""
+    __tablename__ = 'checkin_channel_state'
+
+    channel = db.Column(db.Text, primary_key=True)
+    cursor = db.Column(db.BigInteger, nullable=True)
+    updated_at = db.Column(db.DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
 
 class CheckinCardConflict(db.Model):

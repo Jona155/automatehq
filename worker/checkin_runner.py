@@ -6,11 +6,14 @@ Every minute it plans the daily check-in questions that have come due
 real over the WhatsApp listener (``sender.send_due``; dry-run prompts are never
 sent). Both are safe to repeat after a restart or with a second worker.
 
-Reading the replies is not built yet.
+A second thread reads the employees' replies from the listener every few
+seconds (``inbox.poll``): each is interpreted, recorded and answered. It is a
+thread of its own because sending a day's questions can take many minutes.
 
 Environment variables:
     CHECKINS_ENABLED              — the thread is not started unless true
     CHECKIN_TICK_SECONDS          — default 60
+    CHECKIN_POLL_SECONDS          — replies, default 15
 """
 import logging
 import os
@@ -21,11 +24,12 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'backend'))
 
 from app.extensions import db
-from app.services.checkins import scheduler, sender
+from app.services.checkins import inbox, scheduler, sender
 
 logger = logging.getLogger('checkin_runner')
 
 TICK_SECONDS = int(os.environ.get('CHECKIN_TICK_SECONDS', '60'))
+POLL_SECONDS = int(os.environ.get('CHECKIN_POLL_SECONDS', '15'))
 
 
 def tick(flask_app) -> None:
@@ -37,6 +41,9 @@ def tick(flask_app) -> None:
             sent = sender.send_due()
             if any(sent.values()):
                 logger.info("[Checkins] sent=%s failed=%s skipped=%s", sent['sent'], sent['failed'], sent['skipped'])
+            closed = sender.close_unanswered()
+            if closed:
+                logger.info("[Checkins] closed %s unanswered question(s)", closed)
         except Exception:
             db.session.rollback()
             logger.exception("[Checkins] tick failed")
@@ -49,3 +56,23 @@ def run_checkin_loop(flask_app) -> None:
     while True:
         tick(flask_app)
         time.sleep(TICK_SECONDS)
+
+
+def poll_replies(flask_app) -> None:
+    with flask_app.app_context():
+        try:
+            counts = inbox.poll()
+            if counts['read']:
+                logger.info("[Checkins] replies read=%s handled=%s", counts['read'], counts['handled'])
+        except Exception:
+            db.session.rollback()
+            logger.exception("[Checkins] reading replies failed")
+        finally:
+            db.session.remove()
+
+
+def run_inbox_loop(flask_app) -> None:
+    logger.info("[Checkins] reply reader started (every %ss)", POLL_SECONDS)
+    while True:
+        poll_replies(flask_app)
+        time.sleep(POLL_SECONDS)

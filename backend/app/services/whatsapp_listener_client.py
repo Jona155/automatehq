@@ -15,6 +15,7 @@ import os
 from typing import Any, Optional
 
 import requests
+from urllib3.exceptions import NewConnectionError
 
 
 class WhatsAppListenerError(Exception):
@@ -42,12 +43,52 @@ class WhatsAppNotConnectedError(WhatsAppListenerError):
     """503 from /api/send — listener has no live WhatsApp socket."""
 
 
+class WhatsAppUnreachableError(WhatsAppNotConnectedError):
+    """The listener could not be reached at all (connection refused, no route,
+    connect timeout). The request never arrived, so nothing was sent."""
+
+
 class WhatsAppPayloadTooLargeError(WhatsAppListenerError):
     """413 from /api/send-document — file exceeds the listener's 25 MB JSON body cap."""
 
 
 class WhatsAppServerError(WhatsAppListenerError):
     """Any other 5xx or unexpected response."""
+
+
+class WhatsAppRateLimitedError(WhatsAppListenerError):
+    """429 from /api/send — too many sends are waiting. Nothing was sent."""
+
+    def __init__(self, message: str, status_code: Optional[int] = None, body: Any = None, retry_after: int = 30):
+        super().__init__(message, status_code, body)
+        self.retry_after = retry_after
+
+
+class WhatsAppSendUncertainError(WhatsAppListenerError):
+    """The send timed out: the message may or may not have gone out. Retrying
+    can deliver it twice."""
+
+
+# A send waits for its turn in the listener's pacing queue (spec: at least 70s).
+SEND_TIMEOUT_SECONDS = 75
+
+
+def _never_connected(exc: Exception) -> bool:
+    """True when no connection was made, so the request cannot have been acted
+    on. A connection that dropped midway is not this: the send may have happened."""
+    if isinstance(exc, requests.ConnectTimeout):
+        return True
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, (NewConnectionError, ConnectionRefusedError)):
+            return True
+        for arg in getattr(exc, 'args', ()):
+            reason = getattr(arg, 'reason', None)
+            if isinstance(reason, (NewConnectionError, ConnectionRefusedError)):
+                return True
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 class WhatsAppListenerClient:
@@ -109,10 +150,28 @@ class WhatsAppListenerClient:
             params['limit'] = limit
         return self._get('/api/messages', params=params)
 
+    def fetch_direct(self, after: Optional[int] = None, limit: int = 100) -> list[dict]:
+        """One-to-one replies from everyone we messaged, oldest first, in
+        arrival order. Page with the ``cursor`` of the last entry as ``after``."""
+        params: dict[str, Any] = {'scope': 'direct', 'limit': limit}
+        if after is not None:
+            params['after'] = after
+        return self._get('/api/messages', params=params) or []
+
     # ----- send -----
 
-    def send(self, chat_id: str, text: str) -> None:
-        self._post('/api/send', {'chatId': chat_id, 'text': text})
+    def send(self, chat_id: str, text: str) -> Optional[str]:
+        """Send a text; returns the WhatsApp id of the sent message when the
+        listener reports one. The listener paces sends to phone numbers, so
+        call this one at a time."""
+        try:
+            result = self._request('POST', '/api/send', json={'chatId': chat_id, 'text': text},
+                                   timeout=max(self.timeout, SEND_TIMEOUT_SECONDS))
+        except WhatsAppServerError as exc:
+            if 'timed out' in str(exc.body).lower():
+                raise WhatsAppSendUncertainError(str(exc), exc.status_code, exc.body) from exc
+            raise
+        return (result or {}).get('messageId') if isinstance(result, dict) else None
 
     # ----- session -----
 
@@ -174,9 +233,14 @@ class WhatsAppListenerClient:
 
     def _request(self, method: str, path: str, **kwargs) -> Any:
         url = f'{self.base_url}{path}'
+        kwargs.setdefault('timeout', self.timeout)
         try:
-            resp = self._session.request(method, url, timeout=self.timeout, **kwargs)
+            resp = self._session.request(method, url, **kwargs)
         except requests.RequestException as e:
+            if _never_connected(e):
+                raise WhatsAppUnreachableError(f'Listener unreachable calling {method} {path}: {e}') from e
+            if isinstance(e, requests.Timeout) and path == '/api/send':
+                raise WhatsAppSendUncertainError(f'{method} {path} timed out: {e}') from e
             raise WhatsAppListenerError(f'Network error calling {method} {path}: {e}') from e
 
         if resp.ok:
@@ -201,4 +265,10 @@ class WhatsAppListenerClient:
             raise WhatsAppPayloadTooLargeError(message, resp.status_code, body)
         if resp.status_code == 503:
             raise WhatsAppNotConnectedError(message, resp.status_code, body)
+        if resp.status_code == 429:
+            try:
+                retry_after = int(resp.headers.get('Retry-After', 30))
+            except ValueError:
+                retry_after = 30
+            raise WhatsAppRateLimitedError(message, resp.status_code, body, retry_after)
         raise WhatsAppServerError(message, resp.status_code, body)
