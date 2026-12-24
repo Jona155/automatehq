@@ -74,7 +74,7 @@ every 15s   read replies  ->  interpret  ->  record / ask again / hand to admin
 
 ### 1. Plan (`scheduler.plan_due`)
 
-One `checkin_prompts` row per employee per date (unique), created from the site's ask time (Israel time) until 3 hours after it. An employee is skipped when:
+One `checkin_prompts` row per employee per date (unique), created from the account's ask time (Israel time) until 3 hours after it. There is one ask time for every site. An employee is skipped when:
 
 - the weekday is not a working day, the month's `AbsenceMonthSettings.ignored_days` holds the date, or the employee's own ignored days do;
 - they are paused, have no phone, or share a phone with another employee;
@@ -179,7 +179,7 @@ All tables carry `business_id`. Models: `backend/app/models/checkins.py`. Migrat
 | Table | One row per | Notes |
 |---|---|---|
 | `checkin_settings` | account | mode, dry run, ask time, working weekdays, alert thresholds, monthly cap, channel |
-| `checkin_site_settings` | site | enabled, optional own ask time |
+| `checkin_site_settings` | site | enabled (`ask_time` is no longer read) |
 | `checkin_employee_state` | employee | paused, unanswered streak |
 | `checkin_prompts` | employee per date | status `PLANNED` / `SENT` / `ANSWERED` / `NO_REPLY` / `FAILED` / `SKIPPED`, `chat_id`, sent message id, `last_error`, `skip_reason` |
 | `checkin_messages` | incoming entry | text, event type, outcome, the model's and the code's reading, token counts |
@@ -233,7 +233,7 @@ Work down this list; each step names what to look at.
 1. **Flag:** is `CHECKINS_ENABLED=true` in the environment of both the backend and the worker? Without it the pages are missing and the worker logs no `[Checkins] runner started`.
 2. **Worker:** is it running, and was it restarted after the last code change? A worker started before a checkout keeps running the old code.
 3. **Rollout:** mode is not `OFF`, the site is enabled, dry run is off.
-4. **Ask time:** a site's own ask time overrides the account's. Questions are planned only from the ask time until 3 hours after it.
+4. **Ask time:** one time for every site, set on the settings page. A time stored on a site before this change is ignored. Questions are planned only from the ask time until 3 hours after it.
 5. **The employee:** has a phone, does not share it, is not paused, and today is a working day for them. `GET /preview` lists who would be asked and who is not reachable.
 6. **The prompt row:** look at today's `checkin_prompts` row. `status`, `skip_reason` and `last_error` say what happened. There is one row per employee per date: a `FAILED` or `SKIPPED` row is final for that day, and changing the ask time does not create another.
 7. **The listener:** `WA_LISTENER_URL` set, the listener running and connected (`GET /api/status` on it).

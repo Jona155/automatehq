@@ -35,7 +35,6 @@ export interface CheckinSite {
   on: boolean;
   /** The site's own switch; null when it was never set. */
   enabled: boolean | null;
-  ask_time: string | null;
   employees: number;
   reachable: number;
   /** The latest day questions went out: asked and answered at this site; null when none were. */
@@ -99,7 +98,7 @@ export async function getCheckinReplies(): Promise<CheckinReply[]> {
   return (await client.get<Envelope<{ replies: CheckinReply[] }>>('/checkins/replies')).data.data.replies;
 }
 
-export type CheckinSiteUpdate = Partial<Pick<CheckinSite, 'enabled' | 'ask_time'>>;
+export type CheckinSiteUpdate = Partial<Pick<CheckinSite, 'enabled'>>;
 
 export async function getCheckinStatus(): Promise<CheckinStatus> {
   return (await client.get<Envelope<CheckinStatus>>('/checkins/status')).data.data;

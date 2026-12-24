@@ -58,12 +58,6 @@ def enabled_site_ids(business_id, settings: Optional[CheckinSettings] = None) ->
     return [site.id for site in candidate_sites(business_id) if site_is_on(settings.mode, rows.get(site.id))]
 
 
-def effective(settings: CheckinSettings, row: Optional[CheckinSiteSettings]) -> Dict[str, Any]:
-    """A site's ask time, with the account's value as the default."""
-    own = row.ask_time if row is not None else None
-    return {'ask_time': settings.ask_time if own is None else own}
-
-
 # --- parsing what the settings page sends -------------------------------------
 def parse_time(value, label, allow_none=False) -> Optional[time]:
     if value in (None, ''):
@@ -140,8 +134,6 @@ def update_site(business_id, site_id, payload: Dict[str, Any]) -> CheckinSiteSet
         if not isinstance(payload['enabled'], bool):
             raise SettingsError('ערך לא תקין')
         row.enabled = payload['enabled']
-    if 'ask_time' in payload:
-        row.ask_time = parse_time(payload['ask_time'], 'שעת השאלה', allow_none=True)
     db.session.flush()
     return row
 
@@ -170,5 +162,4 @@ def site_json(site: Site, settings: CheckinSettings, row: Optional[CheckinSiteSe
         'name': site.site_name,
         'on': site_is_on(settings.mode, row),
         'enabled': row.enabled if row is not None else None,
-        'ask_time': _hhmm(row.ask_time) if row else None,
     }
