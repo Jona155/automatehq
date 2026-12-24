@@ -172,6 +172,9 @@ def preview():
     })
 
 
+HIDDEN_OUTCOMES = ('NOT_ABOUT_HOURS', 'NOTED', 'REACTION')
+
+
 @_admin('/replies')
 def replies():
     """The latest replies, what each was read as and what was recorded: the
@@ -180,7 +183,11 @@ def replies():
         limit = max(1, min(int(request.args.get('limit', 50)), 200))
     except ValueError:
         limit = 50
-    messages = CheckinMessage.query.filter_by(business_id=g.business_id).order_by(
+    messages = CheckinMessage.query.filter(
+        CheckinMessage.business_id == g.business_id,
+        # Only what bears on the hours: other messages are not kept or shown.
+        CheckinMessage.outcome.notin_(HIDDEN_OUTCOMES) | CheckinMessage.outcome.is_(None),
+    ).order_by(
         CheckinMessage.received_at.desc(), CheckinMessage.created_at.desc()).limit(limit).all()
     names = dict(Employee.query.with_entities(Employee.id, Employee.full_name).filter(
         Employee.id.in_({m.employee_id for m in messages if m.employee_id})))

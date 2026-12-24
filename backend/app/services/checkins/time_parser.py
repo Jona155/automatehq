@@ -4,9 +4,12 @@ reading of them that is physically possible.
 Pure functions, no database, no model and no configured shift. The model
 decides what a reply means (``interpreter``), using the employee's own recent
 days as context; this reader is the check on it. It lists the readings that
-can be true — a shift of 1 to 16 hours, nothing in the future of the moment
-the reply was sent — and a day is recorded only when the model's reading is
-one of them (``allows``). When exactly one reading is possible the code and
+the written times allow, and a day is recorded only when the model's reading
+is one of them (``allows``). Neither the moment the reply was sent nor the
+length of the day rules a reading out (the employee knows what they worked, may
+answer before the shift ends, and may have worked a very long day); they only
+order the readings: a day of 1-16 hours finished by then, else begun by then,
+else still to come, else a shorter or longer day. When exactly one reading is possible the code and
 the model must simply agree; when several are ("2 to 10" sent at night), the
 choice is the model's and the echo to the employee is the safety net.
 """
@@ -18,11 +21,11 @@ from datetime import date, datetime, time, timedelta
 from itertools import product
 from typing import List, Optional, Tuple
 
-WORKED = 'WORKED'            # exactly one possible reading
+WORKED = 'WORKED'            # one reading stands out (``start``/``end``); ``options`` lists all
 SICK = 'SICK'
 VACATION = 'VACATION'
 NOT_WORKED = 'NOT_WORKED'
-AMBIGUOUS = 'AMBIGUOUS'      # times found; several possible readings (``options``) or none
+AMBIGUOUS = 'AMBIGUOUS'      # times found; several readings (``options``) with none standing out
 UNREADABLE = 'UNREADABLE'    # no pair of clock times this reader understands
 
 MIN_SHIFT_MINUTES = 60
@@ -44,6 +47,10 @@ _NOT_WORKED_RE = re.compile(
     r"\b(day off|off today|did ?n[o']?t work|did not work|no work|not working|was off|stayed home)\b",
     re.IGNORECASE,
 )
+
+
+def usual_length(minutes: int) -> bool:
+    return MIN_SHIFT_MINUTES <= minutes <= MAX_SHIFT_MINUTES
 
 
 @dataclass(frozen=True)
@@ -70,7 +77,7 @@ class Reading:
     end: Optional[time] = None
     hours: Optional[float] = None
     overnight: bool = False
-    # Every possible reading, day shifts first.
+    # Every reading the written times allow, the likeliest for the reply time first.
     options: Tuple[Tuple[time, time], ...] = field(default_factory=tuple)
 
     def to_json(self) -> dict:
@@ -121,26 +128,40 @@ def resolve(
     """Every 24-hour reading of a start and an end time that can be true.
 
     The shift starts on ``work_date`` and may run past midnight. ``sent_at`` is
-    the local moment the reply was sent: nothing in a reply lies in its future,
-    which alone settles most "7 to 4" replies, since they arrive in the evening.
+    the local moment the reply was sent. It settles most "7 to 4" replies, since
+    they arrive in the evening and 04:00 the next morning has not happened yet,
+    but it only ever chooses between readings: see the order below.
     """
     day_start = datetime.combine(work_date, time(0)) if work_date else None
-    valid = []
+    finished, begun, rest, unusual = [], [], [], []
     for s, e in product(start.candidates(), end.candidates()):
         length = (e - s) % (24 * 60)
-        if not MIN_SHIFT_MINUTES <= length <= MAX_SHIFT_MINUTES:
-            continue
-        if sent_at and day_start:
-            began = day_start + timedelta(minutes=s)
-            if began > sent_at or began + timedelta(minutes=length) > sent_at + timedelta(minutes=SENT_GRACE_MINUTES):
-                continue
-        valid.append((e <= s, s, e, length))
-
-    valid.sort()
-    options = tuple((_clock(s), _clock(e)) for _, s, e, _ in valid)
-    if len(valid) != 1:
+        if not length:
+            continue                      # the same time twice is not a day
+        row = (e <= s, s, e, length)
+        if not usual_length(length):
+            unusual.append(row)
+        elif not (sent_at and day_start):
+            finished.append(row)
+        elif day_start + timedelta(minutes=s + length) <= sent_at + timedelta(minutes=SENT_GRACE_MINUTES):
+            finished.append(row)
+        elif day_start + timedelta(minutes=s) <= sent_at:
+            begun.append(row)
+        else:
+            rest.append(row)
+    # Nothing here rules a reading out: the employee knows what they worked.
+    # The order only says which reading this reader would pick when the written
+    # times allow several: a day of usual length (1-16 hours) that had finished
+    # when the reply was sent, then one that had begun (people answer before
+    # they leave: "9-16" sent 15:43), then one still to come. All of those stay
+    # in ``options`` for the model to choose from. A very short or very long day
+    # is read only when the times allow no usual one ("05:00-23:00" is recorded
+    # as written; "7 to 4" is never a 21-hour day).
+    tiers = [sorted(t) for t in (finished, begun, rest) if t] or ([sorted(unusual)] if unusual else [])
+    options = tuple((_clock(s), _clock(e)) for tier in tiers for _, s, e, _ in tier)
+    if not tiers or len(tiers[0]) != 1:
         return Reading(AMBIGUOUS, options=options)
-    overnight, s, e, length = valid[0]
+    overnight, s, e, length = tiers[0][0]
     return Reading(WORKED, start=_clock(s), end=_clock(e), hours=round(length / 60, 2),
                    overnight=overnight, options=options)
 

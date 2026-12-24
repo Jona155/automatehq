@@ -16,7 +16,8 @@ after a crash changes nothing.
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timezone
+import os
+from datetime import date, datetime, timedelta, timezone
 from typing import Dict, Optional
 
 from ...extensions import db
@@ -48,8 +49,15 @@ logger = logging.getLogger(__name__)
 PAGE_SIZE = 100
 MAX_PAGES_PER_POLL = 10
 # Model calls for one employee's day; beyond that an admin looks at it.
-MAX_MODEL_CALLS_PER_PROMPT = 5
+MAX_MODEL_CALLS_PER_PROMPT = 12
 MAX_CLARIFICATIONS = 1
+# Our clock and WhatsApp's may differ a little.
+SEND_SKEW = timedelta(minutes=2)
+# The most readings one account may spend in a day, whatever arrives (about five
+# per employee at 200 employees). Past it messages are kept for an admin, unread.
+MAX_READINGS_PER_DAY = int(os.environ.get('CHECKIN_MAX_READINGS_PER_DAY', '1000'))
+# What is stored of any one message.
+MAX_STORED_CHARS = 1000
 # A reply the model could not be reached for is retried this many polls, then left for an admin.
 MAX_MODEL_FAILURES = 3
 
@@ -103,6 +111,7 @@ def clarify_text(work_date: date, outcome: Outcome) -> str:
 TEXT_ONLY = ('Please send your start and finish time as a text message, for example: 7:00am to 4:00pm.')
 UNREADABLE_EDIT = ('We saw that you edited your message but could not read the change. '
                    'Please send your start and finish time again.')
+TOO_LONG = 'That message is too long for us to read. Please send only your start and finish time, for example: 7:00 to 16:00.'
 HANDED_OVER = 'Thank you. We could not read the times, so your manager will check this day with you.'
 
 
@@ -123,6 +132,10 @@ def _find_prompt(chat_id: str, received_at: datetime) -> Optional[CheckinPrompt]
         CheckinPrompt.status.in_((PROMPT_SENT, PROMPT_ANSWERED)),
         CheckinPrompt.sent_at.isnot(None),
         CheckinPrompt.sent_at >= received_at - REPLY_WINDOW,
+        # A reply answers a question that was already asked: when the feed is read
+        # late (the listener was down overnight), yesterday's answer must not land
+        # on the question sent this morning.
+        CheckinPrompt.sent_at <= received_at + SEND_SKEW,
     ).order_by(CheckinPrompt.work_date.desc()).first()
 
 
@@ -207,14 +220,32 @@ def _reset_streak(employee_id) -> None:
         state.unanswered_streak = 0
 
 
+def _forget(message: CheckinMessage) -> None:
+    """A message that is not about hours is none of our business: what it said
+    is not kept, only that it arrived and what was decided (so it is neither
+    read twice nor shown to anyone)."""
+    reading = message.model_reading or None
+    message.text = None
+    message.code_reading = None
+    if reading is not None:
+        message.model_reading = {'intent': reading.get('intent'), 'decision': reading.get('decision')}
+
+
 def _hand_to_admin(client, prompt, report, message, tell_employee=True) -> str:
-    """Still unclear: an admin looks at it. A day already recorded keeps its
-    values but is flagged."""
-    if report is None or report.state != REPORT_APPROVED:
-        _write_report(prompt, report, message, None, REPORT_NEEDS_REVIEW)
+    """Still unclear: an admin looks at it. A day that is already recorded is
+    left exactly as it is — only a message that is read as a new report may
+    change it, never one that could not be read (people also write about other
+    things in the same chat), and what such a message said is not kept."""
+    if report is not None and report.state in (REPORT_CONFIRMED, REPORT_APPROVED):
+        message.outcome = NOTED
+        _forget(message)
+        db.session.commit()
+        return NOTED
+    already_handed = report is not None and report.state == REPORT_NEEDS_REVIEW
+    _write_report(prompt, report, message, None, REPORT_NEEDS_REVIEW)
     message.outcome = NEEDS_REVIEW
     db.session.commit()
-    if tell_employee:
+    if tell_employee and not already_handed:        # said once, however many messages follow
         _say(client, prompt, HANDED_OVER)
     return NEEDS_REVIEW
 
@@ -227,6 +258,14 @@ def _ask_again(client, prompt, report, message, text: str) -> str:
     db.session.commit()
     _say(client, prompt, text)
     return ASKED_AGAIN
+
+
+def _readings_today(business_id) -> int:
+    since = datetime.now(_LOCAL_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+    return CheckinMessage.query.filter(
+        CheckinMessage.business_id == business_id, CheckinMessage.model_reading.isnot(None),
+        CheckinMessage.created_at >= since,
+    ).count()
 
 
 # --- one entry ------------------------------------------------------------------
@@ -242,6 +281,13 @@ def _read_text(client, prompt: CheckinPrompt, message: CheckinMessage, text: str
     ).count()
     if calls >= MAX_MODEL_CALLS_PER_PROMPT:
         return _hand_to_admin(client, prompt, report, message, tell_employee=False)
+    if len(text) > interpreter.MAX_REPLY_CHARS:
+        # Not an answer to "when did you start and finish": never sent to the model.
+        return _ask_again(client, prompt, report, message, TOO_LONG)
+    if _readings_today(prompt.business_id) >= MAX_READINGS_PER_DAY:
+        logger.error('[Checkins] daily reading limit (%s) reached for business %s; replies are left for an admin',
+                     MAX_READINGS_PER_DAY, prompt.business_id)
+        return _hand_to_admin(client, prompt, report, message, tell_employee=False)
 
     ctx = _context(prompt, message, text, received_at, report)
     try:
@@ -256,7 +302,8 @@ def _read_text(client, prompt: CheckinPrompt, message: CheckinMessage, text: str
         return _hand_to_admin(client, prompt, report, message, tell_employee=False)
     _model_failures.pop(message.provider_message_id, None)
 
-    message.model_reading = {**model.model_dump(), 'decision': outcome.action, 'why': outcome.why}
+    message.model_reading = {**model.model_dump(), 'reason': (model.reason or '')[:300],
+                             'decision': outcome.action, 'why': (outcome.why or '')[:300]}
     message.code_reading = code.to_json()
     message.model_name = usage.get('model')
     message.prompt_tokens = usage.get('prompt_tokens')
@@ -268,6 +315,7 @@ def _read_text(client, prompt: CheckinPrompt, message: CheckinMessage, text: str
 
     if outcome.action == IGNORE:
         message.outcome = NOT_ABOUT_HOURS
+        _forget(message)
         db.session.commit()
         return NOT_ABOUT_HOURS
     if outcome.action == CLARIFY:
@@ -311,7 +359,7 @@ def handle_entry(entry: dict, client, reader=None) -> Optional[str]:
         logger.info('[Checkins] %s from a chat with no open question; skipped', event)
         return None
 
-    text = entry.get('text')
+    text = (entry.get('text') or '')[:MAX_STORED_CHARS] or None
     message = CheckinMessage(
         business_id=prompt.business_id, employee_id=prompt.employee_id, prompt_id=prompt.id,
         provider_message_id=message_id, sender=entry.get('sender'), text=text, received_at=received_at,
