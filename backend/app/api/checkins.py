@@ -4,6 +4,7 @@ Behind ``CHECKINS_ENABLED``. Settings are the admin's; the live hours view
 (later) is also readable by operator managers, as the reports are.
 """
 import logging
+import uuid
 from datetime import date, datetime
 from functools import wraps
 
@@ -14,7 +15,7 @@ from ..extensions import db
 from ..models.checkins import CheckinDayReport, CheckinEmployeeState, CheckinMessage, CheckinPrompt
 from ..models.sites import Employee
 from ..services import checkins
-from ..services.checkins import scheduler
+from ..services.checkins import live_view, scheduler
 from ..services.checkins import settings_service as cfg
 from ..utils import utc_now
 from .utils import api_response
@@ -37,6 +38,12 @@ def _guarded(fn):
         except cfg.SettingsError as exc:
             db.session.rollback()
             return api_response(status_code=400, message=str(exc), error='Bad Request')
+        except live_view.LiveViewError as exc:
+            db.session.rollback()
+            return api_response(status_code=400, message=str(exc), error='Bad Request')
+        except live_view.NotEnabled:
+            db.session.rollback()
+            return api_response(status_code=403, message='Check-ins are not enabled for this site', error='Forbidden')
         except LookupError as exc:
             db.session.rollback()
             return api_response(status_code=404, message=str(exc), error='Not Found')
@@ -47,6 +54,13 @@ def _admin(rule, methods=('GET',)):
     def decorator(fn):
         return checkins_bp.route(rule, methods=list(methods))(
             token_required(role_required(*CONFIGURE_ROLES)(_guarded(fn))))
+    return decorator
+
+
+def _viewer(rule, methods=('GET',), roles=VIEW_ROLES):
+    def decorator(fn):
+        return checkins_bp.route(rule, methods=list(methods))(
+            token_required(role_required(*roles)(_guarded(fn))))
     return decorator
 
 
@@ -158,6 +172,9 @@ def preview():
     })
 
 
+HIDDEN_OUTCOMES = ('NOT_ABOUT_HOURS', 'NOTED', 'REACTION')
+
+
 @_admin('/replies')
 def replies():
     """The latest replies, what each was read as and what was recorded: the
@@ -166,7 +183,11 @@ def replies():
         limit = max(1, min(int(request.args.get('limit', 50)), 200))
     except ValueError:
         limit = 50
-    messages = CheckinMessage.query.filter_by(business_id=g.business_id).order_by(
+    messages = CheckinMessage.query.filter(
+        CheckinMessage.business_id == g.business_id,
+        # Only what bears on the hours: other messages are not kept or shown.
+        CheckinMessage.outcome.notin_(HIDDEN_OUTCOMES) | CheckinMessage.outcome.is_(None),
+    ).order_by(
         CheckinMessage.received_at.desc(), CheckinMessage.created_at.desc()).limit(limit).all()
     names = dict(Employee.query.with_entities(Employee.id, Employee.full_name).filter(
         Employee.id.in_({m.employee_id for m in messages if m.employee_id})))
@@ -224,3 +245,44 @@ def pause_employee(employee_id):
 @_admin('/employees/<uuid:employee_id>/resume', methods=('POST',))
 def resume_employee(employee_id):
     return _set_paused(employee_id, False)
+
+
+# --- live hours -----------------------------------------------------------------
+@_viewer('/live/sites')
+def live_sites():
+    """The sites the Live hours page may show: only those with check-ins on."""
+    return api_response(data={'sites': [
+        {'id': str(site.id), 'name': site.site_name} for site in live_view.enabled_sites(g.business_id)
+    ]})
+
+
+@_viewer('/live')
+def live_month():
+    try:
+        site_id = uuid.UUID(request.args.get('site_id', ''))
+        month = datetime.strptime(request.args.get('month', ''), '%Y-%m').date()
+    except ValueError:
+        return api_response(status_code=400, message='site_id and month (YYYY-MM) are required', error='Bad Request')
+    site = live_view.require_site(g.business_id, site_id)
+    payload = live_view.build(g.business_id, site, month, scheduler.local_now().date())
+    payload['can_edit'] = g.current_user.role in CONFIGURE_ROLES
+    return api_response(data=payload)
+
+
+@_viewer('/live/day', methods=('PUT',), roles=CONFIGURE_ROLES)
+def live_set_day():
+    """Set, correct or clear one employee-day by hand."""
+    body = request.get_json(silent=True) or {}
+    try:
+        site_id = uuid.UUID(str(body.get('site_id', '')))
+        employee_id = uuid.UUID(str(body.get('employee_id', '')))
+        day = datetime.strptime(str(body.get('date', '')), '%Y-%m-%d').date()
+    except ValueError:
+        return api_response(status_code=400, message='site_id, employee_id and date are required', error='Bad Request')
+    site = live_view.require_site(g.business_id, site_id)
+    today = scheduler.local_now().date()
+    live_view.set_day(g.business_id, site, employee_id, day, body, g.current_user.id, today)
+    db.session.commit()
+    payload = live_view.build(g.business_id, site, day, today)
+    payload['can_edit'] = True
+    return api_response(data=payload)

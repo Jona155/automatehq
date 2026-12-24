@@ -30,6 +30,7 @@ import StarterRoute from './components/StarterRoute';
 import StarterLayout from './components/StarterLayout';
 import StarterBusinessesPage from './pages/StarterBusinessesPage';
 import DrivePage from './pages/DrivePage';
+import LiveHoursPage from './pages/LiveHoursPage';
 import CheckinSettingsPage from './pages/CheckinSettingsPage';
 
 /** Roles that reach the monthly report screens besides ADMIN (read-only there). */
@@ -75,6 +76,8 @@ function App() {
                 <Route element={<AdminRoute allowRoles={REPORT_VIEWER_ROLES} />}>
                   <Route path="/:businessCode/sites/:siteId/reports" element={<SiteReportEditorPage />} />
                   <Route path="/:businessCode/reports" element={<ReportsLandingPage />} />
+                  {/* Live hours from the daily check-ins: same split as the reports. */}
+                  <Route path="/:businessCode/live-hours" element={<LiveHoursPage />} />
                 </Route>
                 <Route path="/:businessCode/missing-work-cards" element={<MissingWorkCardsPage />} />
                 <Route path="/:businessCode/absences" element={<AbsencesPage />} />

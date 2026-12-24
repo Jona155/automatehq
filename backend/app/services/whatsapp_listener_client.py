@@ -15,6 +15,7 @@ import os
 from typing import Any, Optional
 
 import requests
+from urllib3.exceptions import NewConnectionError
 
 
 class WhatsAppListenerError(Exception):
@@ -42,6 +43,11 @@ class WhatsAppNotConnectedError(WhatsAppListenerError):
     """503 from /api/send — listener has no live WhatsApp socket."""
 
 
+class WhatsAppUnreachableError(WhatsAppNotConnectedError):
+    """The listener could not be reached at all (connection refused, no route,
+    connect timeout). The request never arrived, so nothing was sent."""
+
+
 class WhatsAppPayloadTooLargeError(WhatsAppListenerError):
     """413 from /api/send-document — file exceeds the listener's 25 MB JSON body cap."""
 
@@ -65,6 +71,24 @@ class WhatsAppSendUncertainError(WhatsAppListenerError):
 
 # A send waits for its turn in the listener's pacing queue (spec: at least 70s).
 SEND_TIMEOUT_SECONDS = 75
+
+
+def _never_connected(exc: Exception) -> bool:
+    """True when no connection was made, so the request cannot have been acted
+    on. A connection that dropped midway is not this: the send may have happened."""
+    if isinstance(exc, requests.ConnectTimeout):
+        return True
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, (NewConnectionError, ConnectionRefusedError)):
+            return True
+        for arg in getattr(exc, 'args', ()):
+            reason = getattr(arg, 'reason', None)
+            if isinstance(reason, (NewConnectionError, ConnectionRefusedError)):
+                return True
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 class WhatsAppListenerClient:
@@ -212,11 +236,11 @@ class WhatsAppListenerClient:
         kwargs.setdefault('timeout', self.timeout)
         try:
             resp = self._session.request(method, url, **kwargs)
-        except requests.Timeout as e:
-            if path == '/api/send':
-                raise WhatsAppSendUncertainError(f'{method} {path} timed out: {e}') from e
-            raise WhatsAppListenerError(f'Network error calling {method} {path}: {e}') from e
         except requests.RequestException as e:
+            if _never_connected(e):
+                raise WhatsAppUnreachableError(f'Listener unreachable calling {method} {path}: {e}') from e
+            if isinstance(e, requests.Timeout) and path == '/api/send':
+                raise WhatsAppSendUncertainError(f'{method} {path} timed out: {e}') from e
             raise WhatsAppListenerError(f'Network error calling {method} {path}: {e}') from e
 
         if resp.ok:

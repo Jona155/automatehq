@@ -2,8 +2,9 @@
 
 A prompt is marked ``SENT`` and committed before the message goes out, so a
 crash or a second worker can never send the same question twice. What the
-listener answers decides the rest: not connected or too many sends waiting →
-back to ``PLANNED`` and tried on the next tick while the day's window is open;
+listener answers decides the rest: not connected, not running at all
+(connection refused) or too many sends waiting →
+back to ``PLANNED`` and tried again every 5 minutes while the day's window is open;
 number not on WhatsApp or any other refusal → ``FAILED``; a timeout → stays
 ``SENT`` (it may have gone out, and asking twice is worse than not at all).
 
@@ -51,6 +52,11 @@ REPLY_WINDOW = timedelta(hours=36)
 PAUSE_AFTER_UNANSWERED = 5
 PAUSED_NO_REPLY = 'NO_REPLY'
 
+# After the listener could not take a send (down, not connected, too busy),
+# nothing is tried again for this long.
+RETRY_AFTER = timedelta(minutes=5)
+_retry_not_before: Optional[datetime] = None
+
 SKIP_LATE = 'LATE'
 SKIP_TURNED_OFF = 'TURNED_OFF'
 SKIP_NOT_REACHABLE = 'NOT_REACHABLE'
@@ -78,6 +84,10 @@ def send_due(now: Optional[datetime] = None, client: Optional[WhatsAppListenerCl
     if not is_enabled():
         return counts
     now = now or local_now()
+    global _retry_not_before
+    if _retry_not_before is not None and now < _retry_not_before:
+        return counts
+    _retry_not_before = None
     query = CheckinPrompt.query.with_entities(CheckinPrompt.id).filter(
         CheckinPrompt.status == PROMPT_PLANNED, CheckinPrompt.dry_run.is_(False),
     )
@@ -129,7 +139,9 @@ def send_due(now: Optional[datetime] = None, client: Optional[WhatsAppListenerCl
             # Nothing went out: try again on the next tick.
             prompt.status, prompt.sent_at, prompt.last_error = PROMPT_PLANNED, None, str(exc)[:500]
             db.session.commit()
-            logger.warning('[Checkins] listener cannot send right now (%s); will retry', type(exc).__name__)
+            _retry_not_before = now + RETRY_AFTER
+            logger.warning('[Checkins] listener cannot send right now (%s); next try at %s',
+                           type(exc).__name__, _retry_not_before.strftime('%H:%M'))
             break
         except WhatsAppSendUncertainError as exc:
             # It may have gone out. Keep it as sent so a reply is still matched; never resend.

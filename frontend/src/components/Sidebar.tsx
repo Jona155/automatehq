@@ -312,6 +312,9 @@ export default function Sidebar() {
         {(collapsed || sectionsOpen.ops) && (
           <div className="space-y-0.5">
             <NavRow to={`${base}/dashboard`} icon="dashboard" label="לוח בקרה" collapsed={collapsed} />
+            {checkins.can_view && (
+              <NavRow to={`${base}/live-hours`} icon="schedule" label="שעות בזמן אמת (Beta)" collapsed={collapsed} />
+            )}
             {showAnalytics && (
               <NavRow to={`${base}/analytics`} icon="monitoring" label="ביצועים" collapsed={collapsed} />
             )}

@@ -34,6 +34,7 @@ def at(day, hour, minute=0):
 
 class CheckinFoundationTests(unittest.TestCase):
     def setUp(self):
+        sender._retry_not_before = None
         self.env = patch.dict(os.environ, {'CHECKINS_ENABLED': 'true'})
         self.env.start()
         self.app = create_app()
@@ -219,12 +220,30 @@ class CheckinFoundationTests(unittest.TestCase):
         self._send(at(TUESDAY, 18, 2), self._Listener(WhatsAppNotConnectedError('not connected')))
         self.assertEqual({p.status for p in self._prompts().values() if not p.skip_reason}, {'PLANNED'})
         # Too many sends waiting: the same.
-        self._send(at(TUESDAY, 18, 2), self._Listener(WhatsAppRateLimitedError('busy', 429, None, 20)))
+        # Nothing is tried for the next five minutes, then it is tried again.
+        untouched = self._Listener()
+        self.assertEqual(self._send(at(TUESDAY, 18, 6), untouched)['sent'], 0)
+        self.assertEqual(untouched.sent, [])
+        self._send(at(TUESDAY, 18, 8), self._Listener(WhatsAppRateLimitedError('busy', 429, None, 20)))
         self.assertEqual({p.status for p in self._prompts().values() if not p.skip_reason}, {'PLANNED'})
         # A number that is not on WhatsApp is recorded and not retried.
-        self.assertEqual(self._send(at(TUESDAY, 18, 3), self._Listener(WhatsAppNumberNotRegisteredError('no')))['failed'], 2)
+        self.assertEqual(self._send(at(TUESDAY, 18, 14), self._Listener(WhatsAppNumberNotRegisteredError('no')))['failed'], 2)
         self.assertEqual(self._prompts()[self.alice.id].status, 'FAILED')
-        self.assertEqual(self._send(at(TUESDAY, 18, 4), self._Listener())['sent'], 0)
+        self.assertEqual(self._send(at(TUESDAY, 18, 15), self._Listener())['sent'], 0)
+
+    def test_a_listener_that_is_down_is_retried(self):
+        """Nothing is listening on the port: the question stays planned and goes
+        out once the listener is back."""
+        from backend.app.services.whatsapp_listener_client import WhatsAppListenerClient, WhatsAppUnreachableError
+        down = WhatsAppListenerClient('http://127.0.0.1:9', 'key', timeout=2)
+        with self.assertRaises(WhatsAppUnreachableError):
+            down.send('972500000000@s.whatsapp.net', 'hi')
+        self._turn_on(dry_run=False)
+        self._plan(at(TUESDAY, 18, 1))
+        self._send(at(TUESDAY, 18, 2), down)
+        self.assertEqual({p.status for p in self._prompts().values() if not p.skip_reason}, {'PLANNED'})
+        self.assertEqual(self._send(at(TUESDAY, 18, 5), self._Listener())['sent'], 0)   # too soon
+        self.assertGreater(self._send(at(TUESDAY, 18, 8), self._Listener())['sent'], 0)
 
     def test_a_timed_out_send_is_never_repeated(self):
         self._turn_on(dry_run=False)
