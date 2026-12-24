@@ -2,7 +2,7 @@
 import os
 import unittest
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from unittest.mock import patch
 
 from dotenv import load_dotenv
@@ -13,7 +13,7 @@ from backend.app import create_app, db
 from backend.app.auth_utils import encode_auth_token
 from backend.app.models.absences import AbsenceEmployeeDaySettings, AbsenceMonthSettings
 from backend.app.models.business import Business
-from backend.app.models.checkins import CheckinPrompt, CheckinSettings
+from backend.app.models.checkins import CheckinPrompt, CheckinSettings, CheckinSiteSettings
 from backend.app.models.sites import Employee, Site
 from backend.app.models.users import User
 from backend.app.repositories.business_repository import BusinessRepository
@@ -299,9 +299,15 @@ class CheckinFoundationTests(unittest.TestCase):
         self.assertEqual(self._plan(at(wednesday, 18, 30))['planned'], 1)
         self.assertEqual(self._prompts()[self.bob.id].skip_reason, 'NOT_WORKING')
 
-    def test_site_ask_time_pause_and_cap(self):
-        self._turn_on(dry_run=False, monthly_message_cap=1)
-        self._put(f'/sites/{self.north.id}', {'ask_time': '16:30'})
+    def test_one_ask_time_pause_and_cap(self):
+        self._turn_on(dry_run=False, monthly_message_cap=1, ask_time='16:30')
+        # A time stored on the site earlier is ignored: every site follows the account's time.
+        row = CheckinSiteSettings.query.filter_by(site_id=self.north.id).one()
+        row.ask_time = time(8, 0)
+        db.session.commit()
+        sites = self._put(f'/sites/{self.north.id}', {'ask_time': '09:00'}).get_json()['data']['sites']
+        self.assertFalse(any('ask_time' in site for site in sites))
+        self.assertEqual(CheckinSiteSettings.query.filter_by(site_id=self.north.id).one().ask_time, time(8, 0))
         self.assertEqual(self.client.post(f'/api/checkins/employees/{self.alice.id}/pause',
                                           headers=self.headers['admin']).status_code, 200)
         self.assertEqual(self._plan(at(TUESDAY, 16, 35)), {'planned': 1, 'skipped': 3})

@@ -82,6 +82,7 @@ class CheckinSiteSettings(db.Model):
     business_id = _business()
     site_id = db.Column(_uuid, db.ForeignKey('sites.id', ondelete='CASCADE'), unique=True, nullable=False)
     enabled = db.Column(db.Boolean, nullable=False, default=False, server_default='false')
+    # No longer used: every site is asked at the account's ask time. Kept so no migration is needed.
     ask_time = db.Column(db.Time, nullable=True)
     created_at = db.Column(db.DateTime(timezone=True), default=utc_now)
     updated_at = db.Column(db.DateTime(timezone=True), default=utc_now, onupdate=utc_now)

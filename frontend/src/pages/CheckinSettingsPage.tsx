@@ -306,12 +306,11 @@ export default function CheckinSettingsPage() {
                   <p className="py-6 text-center text-sm text-slate-500">לא נמצאו אתרים מתאימים.</p>
                 ) : (
                 <div className="max-h-[380px] overflow-auto rounded-lg border border-slate-100">
-                  <table className="w-full min-w-[560px] text-right text-sm">
+                  <table className="w-full min-w-[480px] text-right text-sm">
                     <thead className="sticky top-0 z-10 bg-white shadow-[0_1px_0_0_#e2e8f0]">
                       <tr className="text-[12.5px] text-slate-500">
                         <th className="py-2 ps-3 font-medium">אתר</th>
                         <th className="py-2 font-medium">מצב</th>
-                        <th className="py-2 font-medium">שעת שאלה</th>
                         <th className="py-2 font-medium">ניתן לשאול</th>
                         <th className="py-2 pe-3 font-medium">{lastDay ? `ענו ב-${formatDay(lastDay.date)}` : 'ענו'}</th>
                       </tr>
@@ -333,19 +332,6 @@ export default function CheckinSettingsPage() {
                               </span>
                             </div>
                           </td>
-                          <td className="py-2.5">
-                            <input
-                              type="time"
-                              className={input}
-                              defaultValue={site.ask_time ?? ''}
-                              key={`${site.id}-${site.ask_time}`}
-                              aria-label={`שעת שאלה לאתר ${site.name}`}
-                              onBlur={(e) => {
-                                const value = e.target.value || null;
-                                if (value !== site.ask_time) saveSite(site, { ask_time: value });
-                              }}
-                            />
-                          </td>
                           <td className="py-2.5 text-slate-600" dir="ltr">
                             {site.on ? `${site.reachable} / ${site.employees}` : '—'}
                           </td>
@@ -360,11 +346,9 @@ export default function CheckinSettingsPage() {
                 )}
                 </>
               )}
-              <p className="mt-2.5 text-[12.5px] text-slate-500">
-                {data.settings.mode === 'OFF'
-                  ? 'כדי להפעיל אתרים יש לבחור קודם מצב הפעלה ולשמור.'
-                  : `שעת שאלה ריקה = שעת ברירת המחדל של החשבון (${data.settings.ask_time}).`}
-              </p>
+              {data.settings.mode === 'OFF' && (
+                <p className="mt-2.5 text-[12.5px] text-slate-500">כדי להפעיל אתרים יש לבחור קודם מצב הפעלה ולשמור.</p>
+              )}
             </Card>
 
             <Card
@@ -453,7 +437,7 @@ export default function CheckinSettingsPage() {
             </Card>
 
             <Card title="מתי שואלים">
-              <Row label="שעת השאלה" hint="שעון ישראל, בסוף המשמרת">
+              <Row label="שעת השאלה" hint="לכל האתרים, שעון ישראל">
                 <input type="time" className={input} value={draft.ask_time} onChange={(e) => set('ask_time', e.target.value)} />
               </Row>
               <div className="mt-2 text-sm font-medium text-slate-900 mb-2">ימי עבודה</div>

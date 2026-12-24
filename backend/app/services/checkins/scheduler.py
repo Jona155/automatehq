@@ -126,7 +126,7 @@ def decide_day(settings: CheckinSettings, day: date, check_calendar: bool = True
 
     decisions = []
     for employee in employees:
-        ask_time = cfg.effective(settings, rows.get(employee.site_id))['ask_time']
+        ask_time = settings.ask_time  # one time for every site
         chat_id = normalize_phone_to_whatsapp(employee.phone_number)
         if employee.id in paused:
             action = SKIP_PAUSED
