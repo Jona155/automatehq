@@ -11,6 +11,7 @@ from .auth import AuthOtpChallenge
 from .absences import AbsenceMonthSettings, AbsenceEmployeeExclusion, AbsenceEmployeeDaySettings
 from .report_adjustments import ReportAdjustment, ReportNote, ReportRevision
 from .drive import DriveFile
+from .apartments import Apartment, ApartmentSite, ApartmentResident
 from .checkins import (
     CheckinSettings, CheckinSiteSettings, CheckinEmployeeState, CheckinPrompt,
     CheckinMessage, CheckinDayReport, CheckinCardConflict, CheckinChannelState,
@@ -42,6 +43,9 @@ __all__ = [
     'ReportNote',
     'ReportRevision',
     'DriveFile',
+    'Apartment',
+    'ApartmentSite',
+    'ApartmentResident',
     'CheckinSettings',
     'CheckinSiteSettings',
     'CheckinEmployeeState',

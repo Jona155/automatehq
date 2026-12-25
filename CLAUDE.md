@@ -60,6 +60,7 @@ worker/     Background extraction worker (Python)
 | `/api/sites` | `api/site_hours_import.py` | Site hours bulk import (shares the `sites` prefix) |
 | `/api/sites` | `api/site_reports.py` | Report preview & editing: `/<site_id>/reports/<summary\|salary>` (shares the `sites` prefix) |
 | `/api/drive` | `api/drive.py` | Drive: browse work cards, live reports and files by site or employee (field managers: own sites, no reports) |
+| `/api/apartments` | `api/apartments.py` | Apartments: details, linked sites, residents (`ADMIN` edits, `OPERATOR_MANAGER` reads) |
 | `/api/checkins` | `api/checkins.py` | Daily WhatsApp check-ins: status, settings, per-site switches, preview (admin only) |
 
 Prefixes above are read from the `Blueprint(...)` declarations in `backend/app/api/`.
@@ -145,6 +146,13 @@ Prefixes above are read from the `Blueprint(...)` declarations in `backend/app/a
 - Files: Excel/PDF/docs (20MB, extension allow-list) in a site's month folder; uploaders delete their own, admins any. ZIPs per site-month and per employee-month.
 - **Who sees what** (`drive_service.Scope`, built per request in `api/drive.py::_scope`): `ADMIN` and `ACCOUNTANT` see every site with reports; `FIELD_MANAGER` sees only sites where `Site.field_manager_id` is them — their employees, cards and files — and **no reports** (403). `OPERATOR_MANAGER` is **view-only** (`Scope.can_edit=False`): every site, browse and download reports, cards, files and ZIPs — reports because they may read them on the reports screen too (`site_reports.REPORT_VIEW_ROLES`) — while uploads/deletes return 403; the UI hides them via `/status` → `can_edit`. Other roles have no access. `token_required` refuses every blueprint except `auth` and `drive` for `ACCOUNTANT` (`ACCOUNTANT_BLUEPRINTS`); the frontend `Layout` keeps the accountant on the drive page.
 - Demo data: `scripts/seed_drive_demo.py` (accountant `payroll@example.com` / `password123`, generated SVG card images for demo cards, sample files). Field manager to test with: `absdemo-fm@example.com` / `password123` (manages "הדגמה – אתר צפון").
+
+## Apartments (property management)
+- The apartments a business rents for its workers, at `/:businessCode/apartments` ("דירות"), behind `APARTMENTS_ENABLED=true` (off by default). API `api/apartments.py`, logic `services/apartments_service.py`, tables `apartments`, `apartment_sites` (many-to-many: which sites' workers it serves), `apartment_residents` (one row per stay).
+- `ADMIN` edits, `OPERATOR_MANAGER` reads only, no one else has access.
+- An employee lives in one apartment at a time (partial unique index on open stays). Moving closes the old stay and opens a new one on the same date, after `confirm_move`. The move-out date is the first day they no longer live there; dates are never in the future and stays never overlap.
+- A deactivated employee stays listed as a resident, flagged, until someone records the move-out. Capacity is a warning, not a limit. Closing an apartment needs it empty.
+- **Not built:** WhatsApp intake, routing messages to apartments, tasks, invoices.
 
 ## Daily check-ins (WhatsApp, Beta)
 - Full guide (flow, how replies are read, debugging checklists, where to change what): `docs/daily-checkins.md`.

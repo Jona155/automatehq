@@ -19,6 +19,7 @@ from .absences import absences_bp
 from .site_reports import site_reports_bp
 from .drive import drive_bp
 from .checkins import checkins_bp
+from .apartments import apartments_bp
 
 def register_blueprints(app: Flask):
     """Register all API blueprints."""
@@ -42,3 +43,4 @@ def register_blueprints(app: Flask):
     app.register_blueprint(site_reports_bp)
     app.register_blueprint(drive_bp)
     app.register_blueprint(checkins_bp)
+    app.register_blueprint(apartments_bp)

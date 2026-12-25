@@ -5,6 +5,7 @@ import { usePermissions } from '../hooks/usePermissions';
 import { useReportEditorEnabled } from '../hooks/useReportEditorEnabled';
 import { useDrive } from '../hooks/useDrive';
 import { useCheckins } from '../hooks/useCheckins';
+import { useApartments } from '../hooks/useApartments';
 import { useEffect, useState, type ReactNode } from 'react';
 
 const SIDEBAR_WIDTH_EXPANDED = 'w-64';
@@ -179,6 +180,7 @@ export default function Sidebar() {
   const { isAdmin, isApplicationManager, isOperatorManager, isFieldManager, isAccountant, canViewReports } = usePermissions();
   const drive = useDrive();
   const checkins = useCheckins();
+  const apartments = useApartments();
   const location = useLocation();
 
   const base = `/${business?.code || selectedBusiness?.code || 'default'}`;
@@ -326,6 +328,9 @@ export default function Sidebar() {
             {renderGroup('cards')}
             {renderGroup('people')}
             {renderGroup('sites')}
+            {apartments?.can_view && (
+              <NavRow to={`${base}/apartments`} icon="home" label="דירות" collapsed={collapsed} />
+            )}
           </div>
         )}
 
