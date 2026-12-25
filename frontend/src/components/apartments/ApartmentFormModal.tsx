@@ -86,43 +86,48 @@ export default function ApartmentFormModal({ apartment, sites, onClose, onSaved 
         <Field label="כתובת">
           <input {...text('address')} placeholder="רחוב, מספר, דירה, עיר" />
         </Field>
-        <div className="grid grid-cols-2 gap-4">
-          <Field label="מספר מיטות">
-            <input {...text('capacity')} type="number" min={1} max={500} step={1} />
-          </Field>
-          <Field label="שכר דירה חודשי (₪)">
-            <input {...text('monthly_rent')} type="number" min={0} step="0.01" />
-          </Field>
-          <Field label="שם בעל הדירה">
-            <input {...text('landlord_name')} />
-          </Field>
-          <Field label="טלפון בעל הדירה">
-            <input {...text('landlord_phone')} type="tel" dir="ltr" />
-          </Field>
-        </div>
-        <div>
-          <span className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">אתרים שהדירה משמשת</span>
-          <SearchableMultiSelect
-            options={siteOptions}
-            selected={siteIds}
-            onChange={setSiteIds}
-            icon="apartment"
-            searchPlaceholder="חיפוש אתרים…"
-            allLabel="ללא אתרים"
-          />
-        </div>
-        <Field label="סטטוס">
-          <select
-            value={form.status}
-            onChange={(event) => setForm({ ...form, status: event.target.value as ApartmentStatus })}
-            className={inputClass}
-          >
-            {Object.entries(STATUS_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
+        <Field label="מספר מיטות">
+          <input {...text('capacity')} type="number" min={1} max={500} step={1} />
         </Field>
-        <Field label="הערות">
-          <textarea {...text('notes')} rows={2} maxLength={2000} />
-        </Field>
+        <details open={apartment !== null}>
+          <summary className="cursor-pointer text-sm font-medium text-primary">פרטים נוספים</summary>
+          <div className="mt-4 space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="שכר דירה חודשי (₪)">
+                <input {...text('monthly_rent')} type="number" min={0} step="0.01" />
+              </Field>
+              <Field label="שם בעל הדירה">
+                <input {...text('landlord_name')} />
+              </Field>
+              <Field label="טלפון בעל הדירה">
+                <input {...text('landlord_phone')} type="tel" dir="ltr" />
+              </Field>
+            </div>
+            <div>
+              <span className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">אתרים שהדירה משמשת</span>
+              <SearchableMultiSelect
+                options={siteOptions}
+                selected={siteIds}
+                onChange={setSiteIds}
+                icon="apartment"
+                searchPlaceholder="חיפוש אתרים…"
+                allLabel="ללא אתרים"
+              />
+            </div>
+            <Field label="סטטוס">
+              <select
+                value={form.status}
+                onChange={(event) => setForm({ ...form, status: event.target.value as ApartmentStatus })}
+                className={inputClass}
+              >
+                {Object.entries(STATUS_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </Field>
+            <Field label="הערות">
+              <textarea {...text('notes')} rows={2} maxLength={2000} />
+            </Field>
+          </div>
+        </details>
         {error && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-600 dark:bg-red-500/10 dark:text-red-300">{error}</div>}
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" onClick={onClose} disabled={saving} className={secondaryButton}>ביטול</button>

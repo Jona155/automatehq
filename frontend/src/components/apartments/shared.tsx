@@ -66,3 +66,9 @@ export const formatDay = (day: string) => day.split('-').reverse().join('/');
 
 /** Today in Israel as 'YYYY-MM-DD', the same day the server uses. */
 export const todayInIsrael = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
+
+/** Whole sums without agorot, others with two digits. */
+export const shekels = (amount: number) =>
+  `₪${amount.toLocaleString('he-IL', { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 })}`;
+
+export const cardClass = 'rounded-xl border border-slate-200/70 bg-white dark:border-slate-700/60 dark:bg-[#1a2a35]';

@@ -1,12 +1,15 @@
 """Apartments API. ADMIN reads and writes, OPERATOR_MANAGER reads only; behind
 ``APARTMENTS_ENABLED``. The rules live in ``services/apartments_service.py``."""
+import uuid
 from functools import wraps
+from io import BytesIO
 
-from flask import Blueprint, g, request
+from flask import Blueprint, g, request, send_file
 
 from ..auth_utils import role_required, token_required
 from ..extensions import db
 from ..services import apartments_service as apartments
+from ..services.apartment_intake import feed, items
 from .utils import api_response
 
 apartments_bp = Blueprint('apartments', __name__, url_prefix='/api/apartments')
@@ -56,6 +59,50 @@ def status():
 @_route('', roles=VIEW_ROLES)
 def list_apartments():
     return api_response(data=apartments.list_apartments(g.business_id))
+
+
+# ----- messages from the WhatsApp groups -----
+
+@_route('/items', roles=VIEW_ROLES)
+def list_items():
+    data = items.list_items(
+        g.business_id, request.args.get('view', 'all'),
+        request.args.get('apartment_id', type=uuid.UUID), request.args.get('before'))
+    return api_response(data={**data, 'counts': items.counts(g.business_id)})
+
+
+@_route('/items/<uuid:item_id>', 'PUT')
+def update_item(item_id):
+    return api_response(data=items.update_item(g.business_id, item_id, g.current_user.id, _body()))
+
+
+@_route('/items/<uuid:item_id>/file', roles=VIEW_ROLES)
+def item_file(item_id):
+    file = items.get_file(g.business_id, item_id)
+    response = send_file(BytesIO(file.data), mimetype=file.content_type, as_attachment=True,
+                         download_name=file.file_name)
+    response.headers['Cache-Control'] = 'private, max-age=86400'
+    return response
+
+
+@_route('/groups')
+def list_groups():
+    return api_response(data=feed.linked_groups(g.business_id))
+
+
+@_route('/groups/available')
+def available_groups():
+    return api_response(data=feed.available_groups(g.business_id))
+
+
+@_route('/groups', 'POST')
+def link_group():
+    return api_response(data=feed.link_group(g.business_id, _body().get('chat_id')), status_code=201)
+
+
+@_route('/groups/<uuid:group_id>', 'DELETE')
+def unlink_group(group_id):
+    return api_response(data=feed.unlink_group(g.business_id, group_id))
 
 
 @_route('/<uuid:apartment_id>', roles=VIEW_ROLES)

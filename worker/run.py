@@ -733,6 +733,15 @@ def main():
         except Exception as e:
             logger.warning(f"Failed to start check-in runner thread: {e}")
 
+    if (os.environ.get('WA_LISTENER_URL')
+            and os.environ.get('APARTMENTS_ENABLED', 'false').strip().lower() in ('1', 'true', 'yes', 'on')):
+        try:
+            from apartment_runner import run_apartment_loop
+            threading.Thread(target=run_apartment_loop, args=(app,), daemon=True, name='apartment-intake').start()
+            logger.info("Apartment intake thread started")
+        except Exception as e:
+            logger.warning(f"Failed to start apartment intake thread: {e}")
+
     if os.environ.get('WA_LISTENER_URL'):
         try:
             from whatsapp_poller import run_whatsapp_polling_loop

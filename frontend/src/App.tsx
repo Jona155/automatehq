@@ -30,6 +30,7 @@ import StarterRoute from './components/StarterRoute';
 import StarterLayout from './components/StarterLayout';
 import StarterBusinessesPage from './pages/StarterBusinessesPage';
 import DrivePage from './pages/DrivePage';
+import ApartmentPage from './pages/ApartmentPage';
 import ApartmentsPage from './pages/ApartmentsPage';
 import LiveHoursPage from './pages/LiveHoursPage';
 import CheckinSettingsPage from './pages/CheckinSettingsPage';
@@ -71,6 +72,7 @@ function App() {
                 <Route path="/:businessCode/sites" element={<SitesPage />} />
                 <Route path="/:businessCode/contractors" element={<ContractorsPage />} />
                 <Route path="/:businessCode/apartments" element={<ApartmentsPage />} />
+                <Route path="/:businessCode/apartments/:apartmentId" element={<ApartmentPage />} />
                 <Route path="/:businessCode/sites/:siteId" element={<SiteDetailsPage />} />
                 <Route path="/:businessCode/sites/:siteId/review" element={<SiteReviewPage />} />
                 {/* Monthly reports: admins edit, operator managers only look (the

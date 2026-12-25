@@ -10,6 +10,8 @@ export interface DriveStatus {
   can_see_reports: boolean;
   /** False for view-only users (operator managers): no uploads or deletes. */
   can_edit: boolean;
+  /** Folders by apartment: everyone but field managers, while apartments are on. */
+  can_see_apartments: boolean;
 }
 
 export interface DriveSite {
@@ -95,6 +97,40 @@ export interface DriveEmployeeMonth {
   cards: DriveCard[];
 }
 
+export interface DriveApartmentRef {
+  id: string;
+  name: string;
+  address: string | null;
+}
+
+export interface DriveApartment extends DriveApartmentRef {
+  is_active: boolean;
+  month_count: number;
+  file_count: number;
+  last_month: string | null;
+}
+
+export interface DriveApartmentMonths {
+  apartment: DriveApartmentRef;
+  months: { month: string; files: number; expenses: number }[];
+}
+
+/** A file that arrived in WhatsApp; `uploaded_by` and `created_at` are the message's. */
+export interface DriveApartmentFile extends DriveFile {
+  summary: string | null;
+  amount: number | null;
+}
+
+export interface DriveApartmentMonth {
+  apartment: DriveApartmentRef;
+  month: string;
+  expense_count: number;
+  expense_total: number;
+  folders: { category: string; title: string; files: DriveApartmentFile[] }[];
+  /** Added by hand. */
+  files: DriveFile[];
+}
+
 const LONG = { timeout: 120000 };
 
 export async function getDriveStatus(): Promise<DriveStatus> {
@@ -143,15 +179,43 @@ export async function downloadEmployeeMonthZip(employeeId: string, month: string
   return response.data as Blob;
 }
 
+export async function getDriveApartments(): Promise<DriveApartment[]> {
+  return (await client.get<Envelope<DriveApartment[]>>('/drive/apartments')).data.data;
+}
+
+export async function getApartmentMonths(apartmentId: string): Promise<DriveApartmentMonths> {
+  return (await client.get<Envelope<DriveApartmentMonths>>(`/drive/apartments/${apartmentId}/months`)).data.data;
+}
+
+export async function getApartmentMonth(apartmentId: string, month: string): Promise<DriveApartmentMonth> {
+  return (await client.get<Envelope<DriveApartmentMonth>>(`/drive/apartments/${apartmentId}/months/${month}`)).data.data;
+}
+
+/** One apartment's expenses sheet, or every apartment's without an id. */
+export async function downloadExpenses(month: string, apartmentId?: string): Promise<Blob> {
+  const path = apartmentId ? `/drive/apartments/${apartmentId}/months/${month}/expenses` : `/drive/apartments/expenses/${month}`;
+  return (await client.get(path, { responseType: 'blob', ...LONG })).data as Blob;
+}
+
+export async function downloadApartmentMonthZip(apartmentId: string, month: string): Promise<Blob> {
+  const response = await client.get(`/drive/apartments/${apartmentId}/months/${month}/zip`, { responseType: 'blob', timeout: 300000 });
+  return response.data as Blob;
+}
+
 export async function getCardFile(cardId: string): Promise<Blob> {
   const response = await client.get(`/drive/cards/${cardId}/file`, { responseType: 'blob', timeout: 60000 });
   return response.data as Blob;
 }
 
-export async function uploadSiteFile(siteId: string, month: string, file: File): Promise<DriveFile[]> {
+export const uploadSiteFile = (siteId: string, month: string, file: File) => uploadFile(`/drive/sites/${siteId}/months/${month}/files`, file);
+
+export const uploadApartmentFile = (apartmentId: string, month: string, file: File) =>
+  uploadFile(`/drive/apartments/${apartmentId}/months/${month}/files`, file);
+
+async function uploadFile(path: string, file: File): Promise<DriveFile[]> {
   const form = new FormData();
   form.append('file', file);
-  const response = await client.post<Envelope<DriveFile[]>>(`/drive/sites/${siteId}/months/${month}/files`, form, {
+  const response = await client.post<Envelope<DriveFile[]>>(path, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 180000,
   });

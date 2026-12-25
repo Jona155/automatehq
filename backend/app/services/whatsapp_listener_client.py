@@ -158,6 +158,23 @@ class WhatsAppListenerClient:
             params['after'] = after
         return self._get('/api/messages', params=params) or []
 
+    # ----- group feed (listener spec 0.3.0) -----
+
+    def register_group_feed(self, chat_id: str) -> int:
+        """Start capturing a group; returns the cursor to read it from."""
+        return self._post('/api/group-feed', {'chatId': chat_id})['cursor']
+
+    def unregister_group_feed(self, chat_id: str) -> None:
+        self._delete(f'/api/group-feed/{chat_id}')
+
+    def fetch_group_feed(self, chat_id: str, after: int, limit: int = 50) -> list[dict]:
+        """A registered group's messages, oldest first, after ``after``."""
+        params = {'scope': 'group', 'chatId': chat_id, 'after': after, 'limit': limit}
+        return self._get('/api/messages', params=params) or []
+
+    def fetch_media(self, media_id: str) -> bytes:
+        return self._request('GET', f'/api/media/{media_id}', raw=True)
+
     # ----- send -----
 
     def send(self, chat_id: str, text: str) -> Optional[str]:
@@ -231,7 +248,7 @@ class WhatsAppListenerClient:
     def _delete(self, path: str) -> Any:
         return self._request('DELETE', path)
 
-    def _request(self, method: str, path: str, **kwargs) -> Any:
+    def _request(self, method: str, path: str, raw: bool = False, **kwargs) -> Any:
         url = f'{self.base_url}{path}'
         kwargs.setdefault('timeout', self.timeout)
         try:
@@ -244,6 +261,8 @@ class WhatsAppListenerClient:
             raise WhatsAppListenerError(f'Network error calling {method} {path}: {e}') from e
 
         if resp.ok:
+            if raw:
+                return resp.content
             if resp.status_code == 204 or not resp.content:
                 return None
             return resp.json()

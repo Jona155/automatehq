@@ -88,7 +88,7 @@ class BusinessRepository(BaseRepository[Business]):
         )
         from ..models.report_adjustments import ReportAdjustment, ReportNote, ReportRevision
         from ..models.drive import DriveFile
-        from ..models.apartments import Apartment, ApartmentResident
+        from ..models.apartments import Apartment, ApartmentGroup, ApartmentItem, ApartmentResident
         from ..models.checkins import (
             CheckinCardConflict, CheckinDayReport, CheckinEmployeeState, CheckinMessage,
             CheckinPrompt, CheckinSettings, CheckinSiteSettings,
@@ -133,6 +133,8 @@ class BusinessRepository(BaseRepository[Business]):
         wipe(DriveFile, DriveFile.business_id == business_id)
         # apartment_sites rows go with their apartment (ON DELETE CASCADE).
         wipe(ApartmentResident, ApartmentResident.business_id == business_id)
+        wipe(ApartmentItem, ApartmentItem.business_id == business_id)
+        wipe(ApartmentGroup, ApartmentGroup.business_id == business_id)
         wipe(Apartment, Apartment.business_id == business_id)
         wipe(WorkCard, WorkCard.business_id == business_id)
         wipe(WhatsAppGroupConfig, WhatsAppGroupConfig.business_id == business_id)

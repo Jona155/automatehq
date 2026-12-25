@@ -1,27 +1,37 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import FolderFiles from '../components/drive/FolderFiles';
+import { ApartmentMonthFolder, ApartmentMonths, ApartmentsRoot } from '../components/drive/ApartmentFolders';
 import {
   CardLightbox,
   CardThumb,
+  DownloadButton,
   EmptyState,
   FolderTile,
   Grid,
+  Loading,
   SectionTitle,
   monthTitle,
+  plural,
+  useDownload,
+  useLoad,
+  type Notice,
 } from '../components/drive/DriveParts';
 import type { ReportType } from '../api/siteReports';
 import {
+  downloadApartmentMonthZip,
   downloadEmployeeMonthZip,
   downloadSiteMonthZip,
   downloadSiteReport,
+  getApartmentMonth,
+  getApartmentMonths,
   getEmployeeMonth,
   getEmployeeMonths,
   getSiteMonth,
   getSiteMonths,
   getDriveEmployees,
   getDriveSites,
-  driveErrorMessage,
+  uploadSiteFile,
   type DriveCard,
   type DriveEmployee,
   type DriveEmployeeMonths,
@@ -31,72 +41,8 @@ import {
 } from '../api/drive';
 import { useDrive } from '../hooks/useDrive';
 import { useToast } from '../hooks/useToast';
-import { downloadBlobFile } from '../utils/fileDownload';
 
-type Mode = 'sites' | 'employees';
-type Notice = (message: string, type: 'success' | 'error' | 'info') => void;
-
-const plural = (count: number, one: string, many: string) => (count === 1 ? one : `${count} ${many}`);
-
-/** Loads ``load()`` whenever ``key`` changes; ``data`` is null while loading. */
-function useLoad<T>(key: string | null, load: () => Promise<T>) {
-  const [state, setState] = useState<{ key: string | null; data: T | null; error: string | null }>({ key: null, data: null, error: null });
-  useEffect(() => {
-    if (key === null) return;
-    let cancelled = false;
-    setState({ key, data: null, error: null });
-    load()
-      .then((data) => { if (!cancelled) setState({ key, data, error: null }); })
-      .catch(async (err) => {
-        const message = await driveErrorMessage(err, 'הטעינה נכשלה');
-        if (!cancelled) setState({ key, data: null, error: message });
-      });
-    return () => { cancelled = true; };
-    // `load` is recreated each render; `key` captures what it depends on.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-  const fresh = state.key === key;
-  return {
-    data: fresh ? state.data : null,
-    error: fresh ? state.error : null,
-    setData: (data: T) => setState({ key, data, error: null }),
-  };
-}
-
-function Loading() {
-  return <p className="text-sm text-slate-400 py-6">טוען…</p>;
-}
-
-function DownloadButton({ label, onClick, busy, testId }: { label: string; onClick: () => void; busy: boolean; testId?: string }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={busy}
-      data-testid={testId}
-      className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 whitespace-nowrap"
-    >
-      <span className={`material-symbols-outlined text-[18px] ${busy ? 'animate-spin' : ''}`}>{busy ? 'progress_activity' : 'download'}</span>
-      {label}
-    </button>
-  );
-}
-
-/** Runs a download, showing errors as toasts; returns [busyKey, run]. */
-function useDownload(onNotice: Notice) {
-  const [busy, setBusy] = useState<string | null>(null);
-  const run = async (key: string, fetchBlob: () => Promise<Blob>, fileName: string) => {
-    setBusy(key);
-    try {
-      downloadBlobFile(await fetchBlob(), fileName);
-    } catch (err) {
-      onNotice(await driveErrorMessage(err, 'ההורדה נכשלה'), 'error');
-    } finally {
-      setBusy(null);
-    }
-  };
-  return [busy, run] as const;
-}
+type Mode = 'sites' | 'employees' | 'apartments';
 
 // --- top level ---------------------------------------------------------------------------
 
@@ -250,7 +196,7 @@ function SiteMonthFolder({ data, onFiles, onOpenEmployee, onNotice, readOnly }: 
           )}
       </section>
 
-      <FolderFiles siteId={data.site.id} month={data.month} files={data.files} onChange={onFiles} onNotice={onNotice} readOnly={readOnly} />
+      <FolderFiles upload={(file) => uploadSiteFile(data.site.id, data.month, file)} files={data.files} onChange={onFiles} onNotice={onNotice} readOnly={readOnly} />
     </div>
   );
 }
@@ -293,17 +239,19 @@ function EmployeeMonths({ data, onOpen }: { data: DriveEmployeeMonths; onOpen: (
 
 /**
  * Drive — the organization's drive: every work card, the live site reports and
- * the files people add, browsed by site or by employee, then by month.
+ * the files people add, browsed by site, by employee or by apartment, then by month.
  */
 export default function DrivePage() {
   const [params, setParams] = useSearchParams();
   const { showToast, ToastContainer } = useToast();
-  const { can_see_reports: canSeeReports, can_edit: canEdit } = useDrive();
+  const { can_see_reports: canSeeReports, can_edit: canEdit, can_see_apartments: canSeeApartments } = useDrive();
 
-  const mode: Mode = params.get('by') === 'employees' ? 'employees' : 'sites';
+  const by = params.get('by');
+  const mode: Mode = by === 'employees' ? 'employees' : by === 'apartments' && canSeeApartments ? 'apartments' : 'sites';
   const search = params.get('q') ?? '';
   const siteId = mode === 'sites' ? params.get('site') : null;
   const employeeId = mode === 'employees' ? params.get('employee') : null;
+  const apartmentId = mode === 'apartments' ? params.get('apartment') : null;
   const monthParam = params.get('month');
   const month = monthParam && /^\d{4}-\d{2}$/.test(monthParam) ? monthParam : null;
   const folderEmployee = siteId && month ? params.get('emp') : null;
@@ -311,30 +259,35 @@ export default function DrivePage() {
   const go = useCallback((next: Record<string, string | null>, replace = false) => {
     const merged = new URLSearchParams();
     const values = {
-      by: mode === 'employees' ? 'employees' : null, q: search || null, site: siteId, employee: employeeId,
+      by: mode === 'sites' ? null : mode, q: search || null, site: siteId, employee: employeeId, apartment: apartmentId,
       month, emp: folderEmployee, ...next,
     };
     Object.entries(values).forEach(([key, value]) => { if (value) merged.set(key, value); });
     setParams(merged, { replace });
-  }, [mode, search, siteId, employeeId, month, folderEmployee, setParams]);
+  }, [mode, search, siteId, employeeId, apartmentId, month, folderEmployee, setParams]);
 
   const siteMonths = useLoad(siteId ? `sm:${siteId}` : null, () => getSiteMonths(siteId!));
   const siteMonth = useLoad(siteId && month ? `smm:${siteId}:${month}` : null, () => getSiteMonth(siteId!, month!));
   const employeeMonths = useLoad(employeeId ? `em:${employeeId}` : null, () => getEmployeeMonths(employeeId!));
   const employeeMonth = useLoad(employeeId && month ? `emm:${employeeId}:${month}` : null, () => getEmployeeMonth(employeeId!, month!));
+  const apartmentMonths = useLoad(apartmentId ? `am:${apartmentId}` : null, () => getApartmentMonths(apartmentId!));
+  const apartmentMonth = useLoad(apartmentId && month ? `amm:${apartmentId}:${month}` : null, () => getApartmentMonth(apartmentId!, month!));
   const [busy, run] = useDownload(showToast);
 
-  const atRoot = !siteId && !employeeId;
+  const atRoot = !siteId && !employeeId && !apartmentId;
 
   // --- breadcrumb ---
   const crumbs: { label: string; to: Record<string, string | null> | null }[] = [
-    { label: mode === 'sites' ? 'אתרים' : 'עובדים', to: { site: null, employee: null, month: null, emp: null } },
+    { label: { sites: 'אתרים', employees: 'עובדים', apartments: 'דירות' }[mode], to: { site: null, employee: null, apartment: null, month: null, emp: null } },
   ];
   if (siteId) {
     crumbs.push({ label: siteMonths.data?.site.name ?? '…', to: { month: null, emp: null } });
   }
   if (employeeId) {
     crumbs.push({ label: employeeMonths.data?.employee.full_name ?? '…', to: { month: null } });
+  }
+  if (apartmentId) {
+    crumbs.push({ label: apartmentMonths.data?.apartment.name ?? '…', to: { month: null } });
   }
   if (month) crumbs.push({ label: monthTitle(month), to: { emp: null } });
   const folderGroup = folderEmployee
@@ -375,12 +328,39 @@ export default function DrivePage() {
         onClick={() => { void run('zip', () => downloadEmployeeMonthZip(employeeId, month), `${name}_${month}.zip`); }}
       />
     );
+  } else if (apartmentId && month && apartmentMonth.data) {
+    const { name } = apartmentMonth.data.apartment;
+    actions = (
+      <DownloadButton
+        label="הורדת התיקייה (ZIP)"
+        testId="drive-zip"
+        busy={busy === 'zip'}
+        onClick={() => { void run('zip', () => downloadApartmentMonthZip(apartmentId, month), `${name}_${month}.zip`); }}
+      />
+    );
   }
 
   // --- body ---
   let body: ReactNode;
   const failed = (error: string | null) => (error ? <EmptyState icon="error" text={error} /> : <Loading />);
-  if (atRoot) {
+  if (apartmentId && !month) {
+    body = apartmentMonths.data
+      ? <ApartmentMonths data={apartmentMonths.data} onOpen={(m) => go({ month: m })} />
+      : failed(apartmentMonths.error);
+  } else if (apartmentId) {
+    body = apartmentMonth.data
+      ? (
+        <ApartmentMonthFolder
+          data={apartmentMonth.data}
+          onFiles={(files) => apartmentMonth.setData({ ...apartmentMonth.data!, files })}
+          onNotice={showToast}
+          readOnly={!canEdit}
+        />
+      )
+      : failed(apartmentMonth.error);
+  } else if (atRoot && mode === 'apartments') {
+    body = <ApartmentsRoot search={search} onOpen={(id) => go({ apartment: id, q: null })} onNotice={showToast} />;
+  } else if (atRoot) {
     body = mode === 'sites'
       ? <SitesRoot search={search} onOpen={(site) => go({ site: site.id, q: null })} />
       : <EmployeesRoot search={search} onOpen={(employee) => go({ employee: employee.id, q: null })} />;
@@ -426,13 +406,17 @@ export default function DrivePage() {
           </p>
         </div>
         <div role="tablist" aria-label="תצוגה" className="inline-flex h-10 items-center rounded-xl border border-slate-200 dark:border-slate-700 p-1 bg-slate-50 dark:bg-slate-900">
-          {([['sites', 'לפי אתרים', 'apartment'], ['employees', 'לפי עובדים', 'group']] as const).map(([key, label, icon]) => (
+          {([
+            ['sites', 'לפי אתרים', 'apartment'],
+            ['employees', 'לפי עובדים', 'group'],
+            ...(canSeeApartments ? [['apartments', 'לפי דירות', 'home']] as const : []),
+          ] as const).map(([key, label, icon]) => (
             <button
               key={key}
               role="tab"
               aria-selected={mode === key}
               data-testid={`drive-mode-${key}`}
-              onClick={() => setParams(key === 'employees' ? new URLSearchParams({ by: 'employees' }) : new URLSearchParams())}
+              onClick={() => setParams(key === 'sites' ? new URLSearchParams() : new URLSearchParams({ by: key }))}
               className={`h-8 px-3 text-sm font-semibold rounded-lg inline-flex items-center gap-1.5 ${
                 mode === key ? 'bg-white dark:bg-slate-700 text-primary shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
@@ -449,7 +433,7 @@ export default function DrivePage() {
               value={search}
               data-testid="drive-search"
               onChange={(event) => go({ q: event.target.value || null }, true)}
-              placeholder={mode === 'sites' ? 'חיפוש אתר או קבלן…' : 'חיפוש עובד לפי שם או דרכון…'}
+              placeholder={{ sites: 'חיפוש אתר או קבלן…', employees: 'חיפוש עובד לפי שם או דרכון…', apartments: 'חיפוש דירה או כתובת…' }[mode]}
               className="w-full h-10 rounded-lg border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 ps-9 pe-3 text-sm"
             />
           </div>

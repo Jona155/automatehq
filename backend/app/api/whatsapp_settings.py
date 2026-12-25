@@ -8,6 +8,7 @@ from ..repositories.whatsapp_repository import (
     WhatsAppGroupConfigRepository,
     WhatsAppNotificationSettingsRepository,
 )
+from ..models.apartments import ApartmentGroup
 from ..repositories.user_repository import UserRepository
 from ..services.whatsapp_listener_client import (
     WhatsAppAuthError,
@@ -282,7 +283,8 @@ def create_link():
             error="Conflict",
         )
     # Guard: chat_id already linked to another business
-    existing_for_chat = config_repo.get_by_chat_id(chat_id)
+    # (or in use as an apartments group: work cards and receipts must not mix)
+    existing_for_chat = config_repo.get_by_chat_id(chat_id) or ApartmentGroup.query.filter_by(chat_id=chat_id).first()
     if existing_for_chat:
         return api_response(
             status_code=409,

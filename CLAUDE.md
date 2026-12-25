@@ -59,8 +59,8 @@ worker/     Background extraction worker (Python)
 | `/api/sites/tariff-import` | `api/site_tariff_import.py` | Site tariff bulk import |
 | `/api/sites` | `api/site_hours_import.py` | Site hours bulk import (shares the `sites` prefix) |
 | `/api/sites` | `api/site_reports.py` | Report preview & editing: `/<site_id>/reports/<summary\|salary>` (shares the `sites` prefix) |
-| `/api/drive` | `api/drive.py` | Drive: browse work cards, live reports and files by site or employee (field managers: own sites, no reports) |
-| `/api/apartments` | `api/apartments.py` | Apartments: details, linked sites, residents (`ADMIN` edits, `OPERATOR_MANAGER` reads) |
+| `/api/drive` | `api/drive.py` | Drive: browse work cards, live reports and files by site, employee or apartment (field managers: own sites, no reports) |
+| `/api/apartments` | `api/apartments.py` | Apartments: details, linked sites, residents, WhatsApp messages and groups (`ADMIN` edits, `OPERATOR_MANAGER` reads) |
 | `/api/checkins` | `api/checkins.py` | Daily WhatsApp check-ins: status, settings, per-site switches, preview (admin only) |
 
 Prefixes above are read from the `Blueprint(...)` declarations in `backend/app/api/`.
@@ -141,9 +141,10 @@ Prefixes above are read from the `Blueprint(...)` declarations in `backend/app/a
 - Days worked at another site show the generic `עבד באתר אחר` marker. `show_other_site_names=true` (editor preview, single-site summary export, all-sites export) names the site instead; it is off by default and the golden files pin the default.
 
 ## Drive
-- The organization's drive at `/:businessCode/drive` ("Drive" in the sidebar), behind `DRIVE_ENABLED=true` (off by default). API `api/drive.py` (`/api/drive`), logic `services/drive_service.py`, table `drive_files` (the only stored data: files people add).
+- The organization's drive at `/:businessCode/drive` ("Drive" in the sidebar), behind `DRIVE_ENABLED=true` (off by default). API `api/drive.py` (`/api/drive`), logic `services/drive_service.py` and `services/drive_apartments.py`, table `drive_files` (the only stored data: files people add, and files from the apartments WhatsApp groups).
 - Everything else is **live**: browse **by site** (site › months › the site's Summary/Salary reports built on download exactly like the existing exports, work cards by employee, files) or **by employee** (employee › months › their work cards from every site). A month folder exists only if it has a visible work card (has a file, not `REJECTED`/`SPLITTING`) or a drive file. Inactive sites are listed only if they hold material; employees only if they have a visible card (search by name/passport, first 200).
 - Files: Excel/PDF/docs (20MB, extension allow-list) in a site's month folder; uploaders delete their own, admins any. ZIPs per site-month and per employee-month.
+- **By apartment** (while `APARTMENTS_ENABLED`; everyone but field managers): apartment › months › receipts, issues, documents, updates, files added by hand, a live expenses XLSX and a ZIP; one XLSX of all apartments per month. The month is the one the bill is dated, else when it was sent. A WhatsApp file shows only once its message is `FILED`, and is moved or removed on the apartments page, not deleted in the drive. A `drive_files` row has a `site_id`, an `apartment_id` or an `item_id`.
 - **Who sees what** (`drive_service.Scope`, built per request in `api/drive.py::_scope`): `ADMIN` and `ACCOUNTANT` see every site with reports; `FIELD_MANAGER` sees only sites where `Site.field_manager_id` is them — their employees, cards and files — and **no reports** (403). `OPERATOR_MANAGER` is **view-only** (`Scope.can_edit=False`): every site, browse and download reports, cards, files and ZIPs — reports because they may read them on the reports screen too (`site_reports.REPORT_VIEW_ROLES`) — while uploads/deletes return 403; the UI hides them via `/status` → `can_edit`. Other roles have no access. `token_required` refuses every blueprint except `auth` and `drive` for `ACCOUNTANT` (`ACCOUNTANT_BLUEPRINTS`); the frontend `Layout` keeps the accountant on the drive page.
 - Demo data: `scripts/seed_drive_demo.py` (accountant `payroll@example.com` / `password123`, generated SVG card images for demo cards, sample files). Field manager to test with: `absdemo-fm@example.com` / `password123` (manages "הדגמה – אתר צפון").
 
@@ -152,7 +153,13 @@ Prefixes above are read from the `Blueprint(...)` declarations in `backend/app/a
 - `ADMIN` edits, `OPERATOR_MANAGER` reads only, no one else has access.
 - An employee lives in one apartment at a time (partial unique index on open stays). Moving closes the old stay and opens a new one on the same date, after `confirm_move`. The move-out date is the first day they no longer live there; dates are never in the future and stays never overlap.
 - A deactivated employee stays listed as a resident, flagged, until someone records the move-out. Capacity is a warning, not a limit. Closing an apartment needs it empty.
-- **Not built:** WhatsApp intake, routing messages to apartments, tasks, invoices.
+- **WhatsApp intake** (`services/apartment_intake/`, worker thread `worker/apartment_runner.py`): one or more groups per business (`apartment_groups`, linked on the apartments page), separate from the work-card group (`whatsapp_group_configs`); the same group cannot be both. Needs listener spec 0.3.0 (`/api/group-feed`, `scope=group`, `/api/media`). **Read-only: nothing is ever written to the group.**
+  - `feed.py` stores each message once (`apartment_items`) with its file (`drive_files.item_id`), by cursor per group; edits re-read the message and deletions drop it, unless a person has already settled it.
+  - `reader.py`: the model fills a fixed structure (category, summary, amount, vendor, date, apartment number from a list). `matcher.py`: code picks the apartment, in order: named in the text, quoted message / same album, the model (≥0.8), a site served by one apartment, the sender's phone (resident or landlord; only a suggestion for receipts), what the same person wrote about in the last 10 minutes (suggestion). Two apartments named = no match.
+  - States: `NEW` → `FILED` / `REVIEW` (with the reason) / `IGNORED` (chatter; still listed under "סוננו"). Only sure matches are filed. A receipt with no amount, or equal to one already filed (apartment, amount, date), goes to review. Without a model (no key, 3 failures, or past `APARTMENT_MAX_READINGS_PER_DAY`) messages go to review.
+  - Issues are open until `done_at`; photos of one album count as one issue.
+- Demo: `scripts/seed_apartments_demo.py` runs a month of realistic messages through the real intake with scripted readings; `--ai` uses the real model and prints where it differs; `--cleanup`.
+- **Not built:** replies or alerts in WhatsApp, contacting tradespeople, invoice approval or payment tracking.
 
 ## Daily check-ins (WhatsApp, Beta)
 - Full guide (flow, how replies are read, debugging checklists, where to change what): `docs/daily-checkins.md`.

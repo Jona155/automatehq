@@ -1,7 +1,8 @@
 """Drive: the organization's drive for payroll material.
 
 Everything is read live — work cards as they are now, the site reports built
-exactly like the downloads — and organised two ways:
+exactly like the downloads — and organised by site or by employee (and by
+apartment, in ``drive_apartments``):
 
   by site:      site › months with material › reports, work cards (by employee), files
   by employee:  employee › months with cards › the employee's work cards (any site)
@@ -46,12 +47,14 @@ def is_enabled():
 class Scope:
     """What a user may see in the drive: ``site_ids`` None means every site of
     the business; ``reports`` False hides the Summary/Salary reports;
-    ``can_edit`` False makes the drive view-only (no uploads or deletes)."""
+    ``can_edit`` False makes the drive view-only (no uploads or deletes);
+    ``apartments`` True shows the apartment folders."""
 
-    def __init__(self, site_ids=None, reports=True, can_edit=True):
+    def __init__(self, site_ids=None, reports=True, can_edit=True, apartments=False):
         self.site_ids = None if site_ids is None else set(site_ids)
         self.reports = reports
         self.can_edit = can_edit
+        self.apartments = apartments
 
     def allows(self, site_id):
         return self.site_ids is None or site_id in self.site_ids
@@ -141,7 +144,7 @@ def _site_month_stats(business_id, site_id=None, scope=FULL):
     )
     files = (
         db.session.query(DriveFile.site_id, DriveFile.processing_month, func.count(DriveFile.id))
-        .filter(DriveFile.business_id == business_id)
+        .filter(DriveFile.business_id == business_id, DriveFile.site_id.isnot(None))
     )
     if site_id is not None:
         cards = cards.filter(WorkCard.site_id == site_id)
@@ -408,7 +411,9 @@ def _file_dict(item, names, current_user, scope=FULL):
         'content_type': item.content_type,
         'size_bytes': item.size_bytes,
         'uploaded_by': names.get(item.uploaded_by_user_id),
-        'can_delete': scope.can_edit and (item.uploaded_by_user_id == current_user.id or current_user.role == 'ADMIN'),
+        # A file that came with a WhatsApp message is handled there, not deleted here.
+        'can_delete': scope.can_edit and item.item_id is None and (
+            item.uploaded_by_user_id == current_user.id or current_user.role == 'ADMIN'),
         'created_at': _iso(item.created_at),
     }
 
@@ -418,7 +423,7 @@ def list_files(business_id, site_id, month, current_user, scope=FULL):
         DriveFile.query
         .options(load_only(
             DriveFile.id, DriveFile.file_name, DriveFile.content_type, DriveFile.size_bytes,
-            DriveFile.uploaded_by_user_id, DriveFile.created_at,
+            DriveFile.uploaded_by_user_id, DriveFile.created_at, DriveFile.item_id,
         ))
         .filter_by(business_id=business_id, site_id=site_id, processing_month=month)
         .order_by(DriveFile.created_at)
@@ -436,6 +441,11 @@ def _require_edit(scope):
 def add_file(business_id, site_id, month, user, file_name, content_type, data, scope=FULL):
     _require_edit(scope)
     site = _site_or_404(business_id, site_id, scope)
+    return make_file(business_id, month, user, file_name, content_type, data, site_id=site.id)
+
+
+def make_file(business_id, month, user, file_name, content_type, data, **owner):
+    """Check and save an uploaded file in a site's or an apartment's folder."""
     name = (file_name or '').strip().replace('/', '_').replace('\\', '_')
     if not name:
         raise DriveError('לקובץ אין שם')
@@ -447,7 +457,7 @@ def add_file(business_id, site_id, month, user, file_name, content_type, data, s
     if len(data) > FILE_MAX_BYTES:
         raise DriveError(f'הקובץ גדול מדי (עד {FILE_MAX_BYTES // (1024 * 1024)}MB)', 413)
     item = DriveFile(
-        business_id=business_id, site_id=site.id, processing_month=month, file_name=name,
+        business_id=business_id, processing_month=month, file_name=name, **owner,
         content_type=content_type or 'application/octet-stream', size_bytes=len(data), data=data,
         uploaded_by_user_id=user.id, created_at=utc_now(),
     )
@@ -458,7 +468,10 @@ def add_file(business_id, site_id, month, user, file_name, content_type, data, s
 
 def get_file(business_id, file_id, scope=FULL):
     item = DriveFile.query.filter_by(id=file_id, business_id=business_id).first()
-    if item is None or not scope.allows(item.site_id):
+    # A WhatsApp file nobody assigned to an apartment yet is in no folder.
+    allowed = item is not None and (
+        scope.allows(item.site_id) if item.site_id else scope.apartments and item.apartment_id is not None)
+    if not allowed:
         raise DriveError('File not found', 404)
     return item
 
@@ -466,6 +479,8 @@ def get_file(business_id, file_id, scope=FULL):
 def delete_file(business_id, file_id, user, scope=FULL):
     _require_edit(scope)
     item = get_file(business_id, file_id, scope)
+    if item.item_id is not None:
+        raise DriveError('הקובץ הגיע מ-WhatsApp. אפשר לשנות את השיוך שלו במסך הדירות', 409)
     if item.uploaded_by_user_id != user.id and user.role != 'ADMIN':
         raise DriveError('אפשר למחוק רק קבצים שהעלית', 403)
     db.session.delete(item)

@@ -2,7 +2,6 @@ import { useRef, useState } from 'react';
 import {
   deleteDriveFile,
   downloadDriveFile,
-  uploadSiteFile,
   driveErrorMessage,
   type DriveFile,
 } from '../../api/drive';
@@ -26,9 +25,8 @@ const ICONS: Record<string, { icon: string; className: string }> = {
 };
 
 interface FolderFilesProps {
-  siteId: string;
-  /** 'YYYY-MM' */
-  month: string;
+  /** Adds a file; answers with the folder's files. */
+  upload: (file: File) => Promise<DriveFile[]>;
   files: DriveFile[];
   onChange: (files: DriveFile[]) => void;
   onNotice: (message: string, type: 'success' | 'error' | 'info') => void;
@@ -36,8 +34,8 @@ interface FolderFilesProps {
   readOnly?: boolean;
 }
 
-/** Files added to a site's month folder (Excel, PDF…): upload, download, delete. */
-export default function FolderFiles({ siteId, month, files, onChange, onNotice, readOnly = false }: FolderFilesProps) {
+/** Files added by hand to a month folder (Excel, PDF…): upload, download, delete. */
+export default function FolderFiles({ upload: uploadOne, files, onChange, onNotice, readOnly = false }: FolderFilesProps) {
   const [uploading, setUploading] = useState(0);
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -51,7 +49,7 @@ export default function FolderFiles({ siteId, month, files, onChange, onNotice, 
     let latest: DriveFile[] | null = null;
     for (const file of items) {
       try {
-        latest = await uploadSiteFile(siteId, month, file);
+        latest = await uploadOne(file);
       } catch (err) {
         onNotice(`${file.name}: ${await driveErrorMessage(err, 'ההעלאה נכשלה')}`, 'error');
       }
@@ -118,7 +116,7 @@ export default function FolderFiles({ siteId, month, files, onChange, onNotice, 
       </div>
       {files.length === 0 && (
         <p className="px-3 py-4 text-sm text-slate-400">
-          {readOnly ? 'אין קבצים לאתר בחודש זה.' : 'אין קבצים. אפשר להוסיף כאן קבצי Excel, PDF ומסמכים נוספים לאתר בחודש זה.'}
+          {readOnly ? 'אין קבצים נוספים בחודש זה.' : 'אפשר להוסיף כאן קבצי Excel, PDF ומסמכים נוספים לחודש זה.'}
         </p>
       )}
       {files.length > 0 && (

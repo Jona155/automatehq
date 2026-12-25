@@ -10,11 +10,13 @@ from decimal import Decimal, InvalidOperation
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func
+from sqlalchemy import String, cast, distinct, func
 from sqlalchemy.exc import IntegrityError
 
 from ..extensions import db
-from ..models.apartments import Apartment, ApartmentResident, ApartmentSite
+from ..models.apartments import (
+    Apartment, ApartmentItem, ApartmentResident, ApartmentSite, EXPENSE, ISSUE, ITEM_FILED,
+)
 from ..models.sites import Employee, Site
 
 _LOCAL_TZ = ZoneInfo('Asia/Jerusalem')
@@ -23,7 +25,7 @@ STATUSES = ('ACTIVE', 'MAINTENANCE', 'CLOSED')
 TEXT_FIELDS = ('address', 'landlord_name', 'landlord_phone', 'notes')
 MAX_TEXT = 2000
 MAX_CAPACITY = 500
-MAX_RENT = Decimal('99999999.99')
+MAX_AMOUNT = Decimal('99999999.99')
 
 
 class ApartmentError(Exception):
@@ -96,7 +98,7 @@ def _stay_dict(stay, employee, site_name):
 
 def _to_dicts(business_id, apartments):
     ids = [apartment.id for apartment in apartments]
-    residents, sites = defaultdict(list), defaultdict(list)
+    residents, sites, open_issues, spent = defaultdict(list), defaultdict(list), {}, {}
     if ids:
         for row in _stays(business_id, ApartmentResident.apartment_id.in_(ids),
                           ApartmentResident.move_out_date.is_(None)):
@@ -110,6 +112,14 @@ def _to_dicts(business_id, apartments):
         for apartment_id, site in links:
             sites[apartment_id].append(
                 {'id': str(site.id), 'site_name': site.site_name, 'is_active': bool(site.is_active)})
+        filed = ApartmentItem.query.filter(ApartmentItem.apartment_id.in_(ids), ApartmentItem.state == ITEM_FILED)
+        open_issues = dict(
+            filed.filter(ApartmentItem.category == ISSUE, ApartmentItem.done_at.is_(None))
+            .with_entities(ApartmentItem.apartment_id, func.count(distinct(one_issue()))).group_by(ApartmentItem.apartment_id).all())
+        spent = dict(
+            filed.filter(ApartmentItem.category == EXPENSE, expense_day() >= today().replace(day=1))
+            .with_entities(ApartmentItem.apartment_id, func.sum(ApartmentItem.amount))
+            .group_by(ApartmentItem.apartment_id).all())
     return [{
         'id': str(a.id),
         'name': a.name,
@@ -122,6 +132,8 @@ def _to_dicts(business_id, apartments):
         'notes': a.notes,
         'sites': sites[a.id],
         'residents': residents[a.id],
+        'open_issues': open_issues.get(a.id, 0),
+        'month_expenses': float(spent.get(a.id) or 0),
     } for a in apartments]
 
 
@@ -180,7 +192,7 @@ def _clean(payload, creating=False):
                 raise ApartmentError('הטקסט ארוך מדי')
             values[field] = value or None
     if 'monthly_rent' in payload:
-        values['monthly_rent'] = _rent(payload['monthly_rent'])
+        values['monthly_rent'] = clean_amount(payload['monthly_rent'])
     if 'capacity' in payload:
         capacity = payload['capacity']
         if capacity is not None and (
@@ -194,18 +206,30 @@ def _clean(payload, creating=False):
     return values
 
 
-def _rent(raw):
+def one_issue():
+    """SQL: photos sent together report one issue, not one each."""
+    return func.coalesce(ApartmentItem.album_id, cast(ApartmentItem.id, String))
+
+
+def expense_day():
+    """SQL: the date on the bill, else the day it was sent (in Israel)."""
+    return func.coalesce(
+        ApartmentItem.document_date, func.date(func.timezone('Asia/Jerusalem', ApartmentItem.sent_at)))
+
+
+def clean_amount(raw):
+    """A sum in shekels as a Decimal, or None when empty."""
     if raw is None:
         return None
     try:
         if isinstance(raw, bool):
             raise ValueError
-        rent = Decimal(str(raw))
-        if not rent.is_finite() or not 0 <= rent <= MAX_RENT:
+        amount = Decimal(str(raw))
+        if not amount.is_finite() or not 0 <= amount <= MAX_AMOUNT:
             raise ValueError
     except (InvalidOperation, ValueError) as exc:
-        raise ApartmentError('שכר הדירה חייב להיות מספר חיובי') from exc
-    return rent.quantize(Decimal('0.01'))
+        raise ApartmentError('הסכום חייב להיות מספר חיובי') from exc
+    return amount.quantize(Decimal('0.01'))
 
 
 def _uuids(raw, message):
