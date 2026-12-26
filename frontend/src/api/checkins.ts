@@ -1,3 +1,4 @@
+import type { MultiSiteHours } from '../types';
 import client from './client';
 
 type Envelope<T> = { data: T; message?: string };
@@ -158,6 +159,8 @@ export interface LiveEmployeeRow {
   paused: boolean;
   self_hours: number;
   report_hours: number;
+  /** Hours per site by the reports, when the employee worked at more than one site this month. */
+  multi_site_hours?: MultiSiteHours | null;
   cells: LiveCell[];
 }
 
@@ -168,6 +171,8 @@ export interface LiveAlert {
   count?: number;
   days?: number[];
   hours?: number;
+  /** MONTH_HOURS only, when part of ``hours`` was reported at other sites: this site's share. */
+  site_hours?: number;
 }
 
 export interface LiveMonth {

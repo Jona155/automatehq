@@ -30,6 +30,7 @@ from ..services.sites.hours_matrix_service import (
     build_employee_upload_status_map,
     get_latest_work_card_with_extraction_by_employee,
 )
+from ..services.sites.multi_site_hours import load_multi_site_hours
 from ..services.sites.notes_export import build_notes_workbook, collect_month_notes
 from ..services.sites.report_export import (  # noqa: F401 - re-exported for callers/tests
     LONG_DAY_FILL,
@@ -567,6 +568,12 @@ def get_hours_matrix(site_id):
                 'status_matrix': status_matrix,
                 'monthly_totals': monthly_totals,
                 'other_site_days': other_site_days,
+                'multi_site_hours': load_multi_site_hours(
+                    g.business_id,
+                    datetime.strptime(processing_month, '%Y-%m-%d').date(),
+                    [emp.id for emp in employees],
+                    approved_only=approved_only,
+                ),
             })
             return response
         except ValueError as e:

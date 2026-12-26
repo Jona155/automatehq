@@ -29,6 +29,7 @@ from ...models.checkins import (
 )
 from ...models.sites import Employee, Site
 from ..sites import report_adjustments_service as reports
+from ..sites.multi_site_hours import load_multi_site_hours
 from ..sites.report_export import STATUS_DAY_LABELS
 from . import settings_service as cfg
 from . import time_parser as tp
@@ -172,6 +173,24 @@ def build(business_id, site: Site, month: date, today: date) -> Dict[str, Any]:
             CheckinEmployeeState.employee_id.in_(list(people)), CheckinEmployeeState.paused_at.isnot(None))
     } if people else {}
 
+    # The monthly-hours alert is about the employee, not the site: what they
+    # reported at other sites this month counts toward it too.
+    other_site_self_hours: Dict[Any, float] = {}
+    if people:
+        for row in CheckinDayReport.query.filter(
+            CheckinDayReport.business_id == business_id,
+            CheckinDayReport.processing_month == month,
+            CheckinDayReport.employee_id.in_(list(people)),
+            CheckinDayReport.site_id != site.id,
+            CheckinDayReport.state != REPORT_NEEDS_REVIEW,
+            CheckinDayReport.total_hours.isnot(None),
+        ):
+            other_site_self_hours[row.employee_id] = other_site_self_hours.get(row.employee_id, 0.0) + float(row.total_hours)
+    # Employees whose month (by the reports) is split between sites.
+    multi_site = load_multi_site_hours(
+        business_id, month, list(people), approved_only=options['approved_only'],
+    ) if reports_available and people else {}
+
     daily_limit = float(settings.daily_hours_threshold or 12)
     monthly_limit = float(settings.monthly_hours_threshold or 236)
     missing_limit = int(settings.missing_days_threshold or 3)
@@ -221,6 +240,7 @@ def build(business_id, site: Site, month: date, today: date) -> Dict[str, Any]:
             'paused': emp.id in paused,
             'self_hours': round(self_hours, 2),
             'report_hours': round(report_hours, 2),
+            'multi_site_hours': multi_site.get(key),
             'cells': cells,
         })
         base = {'employee_id': key, 'full_name': emp.full_name}
@@ -228,8 +248,12 @@ def build(business_id, site: Site, month: date, today: date) -> Dict[str, Any]:
             alerts.append({**base, 'kind': 'MISSING_DAYS', 'count': len(missing_days), 'days': missing_days})
         if long_days:
             alerts.append({**base, 'kind': 'LONG_DAY', 'count': len(long_days), 'days': long_days})
-        if self_hours >= monthly_limit:
-            alerts.append({**base, 'kind': 'MONTH_HOURS', 'hours': round(self_hours, 2)})
+        month_self_hours = self_hours + other_site_self_hours.get(emp.id, 0.0)
+        if month_self_hours >= monthly_limit:
+            alert = {**base, 'kind': 'MONTH_HOURS', 'hours': round(month_self_hours, 2)}
+            if emp.id in other_site_self_hours:
+                alert['site_hours'] = round(self_hours, 2)
+            alerts.append(alert)
         if emp.id in paused and paused[emp.id].paused_reason == 'NO_REPLY':
             alerts.append({**base, 'kind': 'NOT_ANSWERING'})
 

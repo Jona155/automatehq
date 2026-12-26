@@ -15,6 +15,8 @@ export interface GridCellView {
   dirty?: boolean;
   conflict?: boolean;
   error?: string;
+  /** The employee's name cell, for an employee who also worked at other sites this month. */
+  multiSite?: boolean;
 }
 
 export interface GridPosition {
@@ -217,6 +219,13 @@ const GridRow = memo(function GridRow({
         )}
         {cell?.hasNote && (
           <span aria-hidden className="absolute top-0 left-0 w-0 h-0 border-t-[7px] border-t-rose-500 border-r-[7px] border-r-transparent" />
+        )}
+        {cell?.multiSite && (
+          <span
+            data-testid="multi-site-marker"
+            title="עבד החודש גם באתרים אחרים"
+            className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#3b82c4]"
+          />
         )}
         {cell?.conflict ? (
           <span aria-hidden className="absolute bottom-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-orange-500" />

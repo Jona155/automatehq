@@ -9,6 +9,7 @@ import logging
 from uuid import UUID
 import re
 from typing import Any, Dict, Optional, Set, Tuple
+from ..services.sites.multi_site_hours import load_multi_site_hours
 from ..repositories.work_card_repository import WorkCardRepository
 from ..repositories.work_card_file_repository import WorkCardFileRepository
 from ..repositories.work_card_extraction_repository import WorkCardExtractionRepository
@@ -447,6 +448,16 @@ def unapprove_card_on_edit(card: WorkCard, had_any_change: bool) -> bool:
     return False
 
 
+def _multi_site_hours_for(card: WorkCard):
+    """The card's employee's hours per site this month, when they worked at more
+    than one (as the reports count them); else None."""
+    if not card.employee_id:
+        return None
+    return load_multi_site_hours(
+        card.business_id, card.processing_month, [card.employee_id],
+    ).get(str(card.employee_id))
+
+
 def _compute_monthly_breakdown(current_card: WorkCard) -> Dict[str, Any]:
     sibling_cards = repo.get_for_monthly_breakdown(
         employee_id=current_card.employee_id,
@@ -454,7 +465,9 @@ def _compute_monthly_breakdown(current_card: WorkCard) -> Dict[str, Any]:
         business_id=current_card.business_id,
         site_id=current_card.site_id,
     )
-    return compute_monthly_breakdown_payload(current_card, sibling_cards)
+    payload = compute_monthly_breakdown_payload(current_card, sibling_cards)
+    payload['multi_site_hours'] = _multi_site_hours_for(current_card)
+    return payload
 
 
 @work_cards_bp.route('/<uuid:card_id>/monthly-breakdown', methods=['GET'])
@@ -1157,7 +1170,10 @@ def get_employee_month_group():
         'primary_card_id': str(primary.id),
         'cards': [_card_summary(c) for c in cards],
         'day_entries': _serialize_day_entries_for_card(primary),
-        'monthly_breakdown': compute_monthly_breakdown_payload(primary, cards),
+        'monthly_breakdown': {
+            **compute_monthly_breakdown_payload(primary, cards),
+            'multi_site_hours': _multi_site_hours_for(primary),
+        },
     }
     return api_response(data=payload)
 

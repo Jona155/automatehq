@@ -1,4 +1,5 @@
 import client from './client';
+import type { MultiSiteHours } from '../types';
 
 export type ReportType = 'summary' | 'salary';
 export type ReportCellKind = 'input' | 'calculated' | 'protected';
@@ -99,6 +100,8 @@ export interface SiteReportPayload {
    * they are moved to its site (``moveSiteReportDays``).
    */
   days_at_other_sites: ReportDayElsewhere[];
+  /** Employees whose month is split between sites: hours per site and in all (keyed by employee id). */
+  multi_site_hours?: Record<string, MultiSiteHours>;
   /** Move response only: how many days changed site, and how many had nothing to move. */
   moved_days?: number;
   skipped_days?: number;

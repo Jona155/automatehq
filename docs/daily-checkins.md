@@ -24,7 +24,7 @@ It does not replace work cards. Self-reported hours live in their own tables and
 | For | What they get |
 |---|---|
 | Employee | One WhatsApp question per working day, after the shift. They answer in their own words ("7 to 4", "עבדתי בין 9-16", "sick"). They get the recorded times back and can correct them. |
-| Admin | A settings page to roll the feature out per site, and a **Live hours** page: one site's month, employee rows by day columns, each cell coloured by how the employee's answer relates to the Summary report. Alerts for missing days, long days, high monthly totals and employees who stopped answering. |
+| Admin | A settings page to roll the feature out per site, and a **Live hours** page: one site's month, employee rows by day columns, each cell coloured by how the employee's answer relates to the Summary report. Alerts for missing days, long days, high monthly totals (counting what the employee reported at every site) and employees who stopped answering. |
 | Operator manager | The Live hours page, read only. |
 
 Pages:

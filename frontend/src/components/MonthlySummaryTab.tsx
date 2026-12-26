@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { getHoursMatrix } from '../api/workCards';
+import MultiSiteHoursChip from './MultiSiteHoursChip';
 import type { MatrixData } from '../types';
 import MonthPicker from './MonthPicker';
 import { DAY_STATUS_LABELS, OTHER_SITE_LABEL } from '../constants/dayStatus';
@@ -299,6 +300,11 @@ export default function MonthlySummaryTab({ siteId, selectedMonth, onMonthChange
                         {total > 0 ? total.toFixed(1) : '-'}
                         {overridden && total > 0 && <span className="ml-0.5 text-amber-600 dark:text-amber-400">*</span>}
                       </span>
+                      {matrixData.multi_site_hours?.[employee.id] && (
+                        <div className="mt-1">
+                          <MultiSiteHoursChip info={matrixData.multi_site_hours[employee.id]} currentSiteId={siteId} />
+                        </div>
+                      )}
                     </td>
                   );
                 })}

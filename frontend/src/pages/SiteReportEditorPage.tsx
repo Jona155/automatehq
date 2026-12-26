@@ -37,6 +37,7 @@ import { useToast } from '../hooks/useToast';
 import type { Site } from '../types';
 import { downloadBlobFile } from '../utils/fileDownload';
 import { getDefaultMonth } from '../utils/monthUtils';
+import MultiSiteHoursChip, { formatHours } from '../components/MultiSiteHoursChip';
 import {
   LONG_DAY_HOURS_THRESHOLD,
   SATURDAY_LABEL,
@@ -298,6 +299,13 @@ export default function SiteReportEditorPage() {
 
     const evaluator = createFormulaEvaluator((row, col) => effective.get(posKey(row, col)));
 
+    // An employee's name cell: row 2 of their column (Summary), column 1 of their row (Salary).
+    const multiSiteNameCells = new Set(
+      payload.model.employees
+        .filter((e) => payload.multi_site_hours?.[e.id])
+        .map((e) => (payload.model.orientation === 'employees_as_columns' ? posKey(2, e.col ?? 0) : posKey(e.row ?? 0, 1))),
+    );
+
     for (const cell of payload.model.cells) {
       const pos = posKey(cell.row, cell.col);
       const key = cell.kind === 'input' && cell.employee_id && cell.day ? cellKey(cell.employee_id, cell.day) : null;
@@ -320,6 +328,7 @@ export default function SiteReportEditorPage() {
         conflict: Boolean(adjustment?.conflict) && !draft,
         dirty: Boolean(draft) || noteDraft !== undefined,
         error: key ? errors[key] : undefined,
+        multiSite: multiSiteNameCells.has(pos),
       });
     }
     return { cells, errors };
@@ -599,6 +608,12 @@ export default function SiteReportEditorPage() {
       : payload.model.employees.find((e) => (
         payload.model.orientation === 'employees_as_columns' ? e.col === selection.focus.col : e.row === selection.focus.row
       ));
+  // The employee's whole month when it is split between sites. The Summary
+  // report's column is this site's share, so it is named beside the total.
+  const selectedMultiSite = selectedEmployee ? payload?.multi_site_hours?.[selectedEmployee.id] : undefined;
+  const selectedSiteHours = selectedMultiSite && payload?.report_type === 'summary'
+    ? selectedMultiSite.sites.find((s) => s.site_id === payload.site.id)?.hours ?? 0
+    : undefined;
   const selectedOtherSite = selectedModelCell?.employee_id && selectedModelCell.day
     ? payload?.model.other_site_labels?.[selectedModelCell.employee_id]?.[String(selectedModelCell.day)]
     : undefined;
@@ -1150,6 +1165,14 @@ export default function SiteReportEditorPage() {
                     </span>
                     {selectedOtherSite && selectedOtherSite !== selectedView?.text && (
                       <span className="shrink-0 rounded-md bg-[#DDEBF7] text-slate-700 px-2 py-0.5 text-xs">{selectedOtherSite}</span>
+                    )}
+                    {selectedMultiSite && (
+                      <span className="shrink-0 flex items-center gap-2 pt-0.5">
+                        {selectedSiteHours !== undefined && (
+                          <span className="text-xs text-slate-500 dark:text-slate-400">באתר זה {formatHours(selectedSiteHours)}</span>
+                        )}
+                        <MultiSiteHoursChip info={selectedMultiSite} currentSiteId={payload?.site.id} />
+                      </span>
                     )}
                     {selectedRangeSize > 1 && (
                       <span className="shrink-0 text-xs text-slate-400 pt-0.5">{selectedRangeSize} תאים נבחרו</span>
