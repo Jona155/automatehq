@@ -131,6 +131,14 @@ export const downloadMonthlySummaryBatch = async (
   return response.data as Blob;
 };
 
+export const downloadMonthNotes = async (processingMonth: string) => {
+  const response = await client.get('/sites/notes/export', {
+    params: { processing_month: normalizeMonthFormat(processingMonth) },
+    responseType: 'blob',
+  });
+  return response.data as Blob;
+};
+
 export const downloadSalaryTemplate = async (
   siteId: string,
   processingMonth: string,

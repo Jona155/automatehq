@@ -30,6 +30,7 @@ from ..services.sites.hours_matrix_service import (
     build_employee_upload_status_map,
     get_latest_work_card_with_extraction_by_employee,
 )
+from ..services.sites.notes_export import build_notes_workbook, collect_month_notes
 from ..services.sites.report_export import (  # noqa: F401 - re-exported for callers/tests
     LONG_DAY_FILL,
     LONG_DAY_HOURS_THRESHOLD,
@@ -926,6 +927,29 @@ def export_monthly_summary_batch():
         as_attachment=True,
         download_name=download_name
     )
+
+@sites_bp.route('/notes/export', methods=['GET'])
+@token_required
+@role_required('ADMIN')
+def export_month_notes():
+    """Every note written on the month's work cards (day comments and card notes), one sheet."""
+    processing_month = request.args.get('processing_month')
+    if not processing_month:
+        return api_response(status_code=400, message="processing_month is required", error="Bad Request")
+    try:
+        month = datetime.strptime(processing_month, '%Y-%m-%d').date()
+    except ValueError as e:
+        return api_response(status_code=400, message="Invalid date format. Use YYYY-MM-DD", error=str(e))
+
+    rows = collect_month_notes(g.business_id, month)
+    output = build_notes_workbook(rows, month)
+    return send_file(
+        output,
+        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        as_attachment=True,
+        download_name=f"work_card_notes_{month.strftime('%Y-%m')}.xlsx",
+    )
+
 
 @sites_bp.route('/<uuid:site_id>/salary-template/export', methods=['GET'])
 @token_required

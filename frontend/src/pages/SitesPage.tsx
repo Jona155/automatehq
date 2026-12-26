@@ -6,6 +6,7 @@ import {
   createSite,
   downloadMonthlySummaryBatch,
   downloadSalaryTemplateBatch,
+  downloadMonthNotes,
 } from '../api/sites';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../hooks/useToast';
@@ -135,6 +136,10 @@ export default function SitesPage() {
   const [salaryExportMonth, setSalaryExportMonth] = useState(() => getDefaultMonth(user?.business?.default_month_cutoff_day));
   const [isSalaryExporting, setIsSalaryExporting] = useState(false);
   const [salaryExportError, setSalaryExportError] = useState<string | null>(null);
+  const [notesExportOpen, setNotesExportOpen] = useState(false);
+  const [notesExportMonth, setNotesExportMonth] = useState(() => getDefaultMonth(user?.business?.default_month_cutoff_day));
+  const [isNotesExporting, setIsNotesExporting] = useState(false);
+  const [notesExportError, setNotesExportError] = useState<string | null>(null);
   const [globalUploadOpen, setGlobalUploadOpen] = useState(false);
   const [tariffImportOpen, setTariffImportOpen] = useState(false);
   const [hoursImportOpen, setHoursImportOpen] = useState(false);
@@ -339,6 +344,31 @@ export default function SitesPage() {
     }
   };
 
+  const handleOpenNotesExport = () => {
+    setNotesExportError(null);
+    setNotesExportMonth(getDefaultMonth(user?.business?.default_month_cutoff_day));
+    setNotesExportOpen(true);
+  };
+
+  const handleDownloadNotes = async () => {
+    if (!notesExportMonth) {
+      setNotesExportError('יש לבחור חודש לייצוא.');
+      return;
+    }
+    setIsNotesExporting(true);
+    setNotesExportError(null);
+    try {
+      const blob = await downloadMonthNotes(notesExportMonth);
+      downloadBlobFile(blob, `work_card_notes_${notesExportMonth}.xlsx`);
+      setNotesExportOpen(false);
+    } catch (err: any) {
+      console.error('Failed to export notes:', err);
+      setNotesExportError(err?.response?.data?.message || 'שגיאה בהורדת קובץ ההערות');
+    } finally {
+      setIsNotesExporting(false);
+    }
+  };
+
   const handleDownloadTariffsExport = async () => {
     setExportMenuOpen(false);
     setIsTariffExporting(true);
@@ -474,6 +504,17 @@ export default function SitesPage() {
                   >
                     <span className="material-symbols-outlined text-base text-slate-500 dark:text-slate-400">request_quote</span>
                     תבנית שכר ל-wave
+                  </button>
+                  <button
+                    role="menuitem"
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      handleOpenNotesExport();
+                    }}
+                    className="w-full text-right px-3 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 inline-flex items-center gap-2.5"
+                  >
+                    <span className="material-symbols-outlined text-base text-slate-500 dark:text-slate-400">comment</span>
+                    הערות כרטיסי עבודה (xlsx)
                   </button>
                   <div className="my-1 h-px bg-slate-100 dark:bg-slate-700/60" />
                   <button
@@ -966,6 +1007,57 @@ export default function SitesPage() {
                   className="px-6 py-2 bg-primary hover:bg-primary/90 text-white rounded-lg transition-colors font-bold shadow-lg shadow-primary/30 disabled:opacity-50"
                 >
                   {isSalaryExporting ? 'מוריד תבנית שכר ל-wave...' : 'הורד תבנית שכר ל-wave'}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </Modal>
+
+      {/* ─── Work card notes export modal ─── */}
+      <Modal
+        isOpen={notesExportOpen}
+        onClose={() => setNotesExportOpen(false)}
+        title="הורדת הערות כרטיסי עבודה"
+        maxWidth="sm"
+      >
+        <div className="flex flex-col gap-4" dir="rtl">
+          {notesExportError && !isNotesExporting && (
+            <div className="p-3 bg-red-50 text-red-600 text-sm rounded-lg border border-red-100">
+              {notesExportError}
+            </div>
+          )}
+          {isNotesExporting ? (
+            <LoadingIndicator title="מכין קובץ הערות..." subtitle="זה ייקח רגע" />
+          ) : (
+            <>
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                כל ההערות שנכתבו בכרטיסי העבודה של החודש, מכל האתרים: הערות ליום והערות לכרטיס, עם העובד, התאריך והשעות של אותו יום.
+              </p>
+              <div>
+                <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-3">חודש לייצוא</label>
+                <div className="inline-flex">
+                  <MonthPicker
+                    value={notesExportMonth}
+                    onChange={setNotesExportMonth}
+                    storageKey="sites_notes_export_month"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setNotesExportOpen(false)}
+                  className="px-4 py-2 text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-700 rounded-lg transition-colors font-medium"
+                >
+                  ביטול
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadNotes}
+                  className="px-6 py-2 bg-primary hover:bg-primary/90 text-white rounded-lg transition-colors font-bold shadow-lg shadow-primary/30 disabled:opacity-50"
+                >
+                  הורד קובץ הערות
                 </button>
               </div>
             </>
