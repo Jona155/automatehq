@@ -168,6 +168,7 @@ def _employee_entry(employee, **position):
         'id': str(employee.id),
         'full_name': employee.full_name,
         'passport_id': employee.passport_id,
+        'external_employee_id': employee.external_employee_id,
         **position,
     }
 
