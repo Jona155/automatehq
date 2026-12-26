@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { getSiteAnalytics } from '../api/analytics';
-import type { BandDistribution, LeaderboardEmployee, SiteAnalyticsDetail } from '../types';
+import type { BandDistribution, LeaderboardEmployee, MultiSiteHours, SiteAnalyticsDetail } from '../types';
+import MultiSiteHoursChip, { formatHours } from '../components/MultiSiteHoursChip';
 import { rowStyle, formatPct, perMonthHours } from '../components/analytics/bands';
 import UtilizationBar from '../components/analytics/UtilizationBar';
 import BandBadge from '../components/analytics/BandBadge';
@@ -60,8 +61,23 @@ function SerialBadge({ serial }: { serial: string | null }) {
   );
 }
 
-function EmployeeRow({ emp, target, onOpen }: { emp: LeaderboardEmployee; target: number; onOpen: () => void }) {
-  const [showSites, setShowSites] = useState(false);
+/**
+ * An employee's hours per site in the standard multi-site shape, as monthly
+ * averages like the headline (the period may span several months).
+ */
+function multiSiteHours(emp: LeaderboardEmployee, target: number): MultiSiteHours | null {
+  if (!emp.is_multi_site) return null;
+  const perMonth = (hours: number) => Math.round(perMonthHours(hours, target) ?? 0);
+  return {
+    total: perMonth(emp.total_hours),
+    sites: [...emp.sites_worked]
+      .sort((a, b) => b.hours - a.hours)
+      .map((s) => ({ site_id: s.site_id, site_name: s.site_name, hours: perMonth(s.hours) })),
+  };
+}
+
+function EmployeeRow({ emp, target, siteId, onOpen }: { emp: LeaderboardEmployee; target: number; siteId?: string; onOpen: () => void }) {
+  const multiSite = multiSiteHours(emp, target);
   const style = rowStyle(emp.band, emp.total_hours);
   return (
     <div
@@ -81,29 +97,23 @@ function EmployeeRow({ emp, target, onOpen }: { emp: LeaderboardEmployee; target
               {getFirstName(emp.full_name)}
             </span>
             <SerialBadge serial={emp.external_employee_id} />
-            {emp.is_multi_site && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowSites((s) => !s);
-                }}
-                className="inline-flex items-center gap-1 text-[10px] font-medium text-sky-700 dark:text-sky-300 bg-sky-100 dark:bg-sky-900/40 px-1.5 py-0.5 rounded-md shrink-0"
-                title="עבד ביותר מאתר אחד החודש"
-              >
-                <span className="material-symbols-outlined text-[13px]">alt_route</span>
-                רב-אתרי
-              </button>
-            )}
           </div>
         </div>
-        <HoursHeadline
-          hours={emp.total_hours}
-          target={target}
-          pct={emp.utilization_pct}
-          band={emp.band}
-          className="shrink-0 justify-end"
-        />
+        <div className="shrink-0 flex flex-col items-end gap-1">
+          <HoursHeadline
+            hours={emp.total_hours}
+            target={target}
+            pct={emp.utilization_pct}
+            band={emp.band}
+            className="justify-end"
+          />
+          {multiSite && (
+            <span className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span className="tabular-nums">מהן {formatHours(multiSite.sites.find((s) => s.site_id === siteId)?.hours ?? 0)} באתר זה</span>
+              <MultiSiteHoursChip info={multiSite} currentSiteId={siteId} />
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="mt-2">
@@ -121,22 +131,6 @@ function EmployeeRow({ emp, target, onOpen }: { emp: LeaderboardEmployee; target
         </div>
       )}
 
-      {emp.is_multi_site && showSites && (
-        <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-700/60 space-y-1">
-          {emp.sites_worked.map((s) => (
-            <div key={s.site_id} className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
-              <span className="truncate">{s.site_name || '—'}</span>
-              <span className="tabular-nums shrink-0 ps-2">
-                {formatNumber(Math.round(perMonthHours(s.hours, target) ?? 0))} ש'
-              </span>
-            </div>
-          ))}
-          <div className="flex items-center justify-between text-xs font-medium text-slate-800 dark:text-slate-100 pt-1">
-            <span>ממוצע חודשי</span>
-            <span className="tabular-nums">{formatNumber(Math.round(perMonthHours(emp.total_hours, target) ?? 0))} ש'</span>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -313,6 +307,7 @@ export default function AnalyticsSiteDetailPage() {
                   key={emp.employee_id}
                   emp={emp}
                   target={target}
+                  siteId={siteId}
                   onOpen={() => navigate(`/${businessCode}/analytics/sites/${siteId}/employees/${emp.employee_id}`)}
                 />
               ))

@@ -1,3 +1,4 @@
+import MultiSiteHoursChip from './MultiSiteHoursChip';
 import type { WorkCard, WorkCardMonthlyBreakdown, WorkCardMonthlyBreakdownCard } from '../types';
 
 interface MonthlyHoursPanelProps {
@@ -39,7 +40,7 @@ const describeCard = (card: WorkCardMonthlyBreakdownCard): string => {
   return dateLabel ? `כרטיס מ-${dateLabel} (${status})` : `כרטיס (${status})`;
 };
 
-export default function MonthlyHoursPanel({ breakdown, currentCardStatus }: MonthlyHoursPanelProps) {
+function SiteMonthlyHours({ breakdown, currentCardStatus }: MonthlyHoursPanelProps) {
   const {
     cards,
     approved_total_hours,
@@ -134,5 +135,32 @@ export default function MonthlyHoursPanel({ breakdown, currentCardStatus }: Mont
         </div>
       </dl>
     </div>
+  );
+}
+
+/**
+ * The month's hours for the card's employee at this site, and, when the
+ * employee also worked at other sites this month, their total across all sites.
+ */
+export default function MonthlyHoursPanel({ breakdown, currentCardStatus }: MonthlyHoursPanelProps) {
+  const multiSite = breakdown.employee_id ? breakdown.multi_site_hours : null;
+  const siteHours = multiSite?.sites.find((s) => s.site_id === breakdown.site_id)?.hours;
+  return (
+    <>
+      <SiteMonthlyHours breakdown={breakdown} currentCardStatus={currentCardStatus} />
+      {multiSite && (
+        <div
+          data-testid="monthly-hours-all-sites"
+          className="mt-2 rounded-xl border border-[#DDEBF7] bg-[#f1f7fd] dark:border-sky-900/50 dark:bg-sky-900/20 px-3 py-2 flex items-center justify-between gap-3"
+        >
+          <span className="text-xs text-[#1e4e79] dark:text-sky-200 flex items-center gap-2">
+            <span className="material-symbols-outlined text-base">location_on</span>
+            העובד עבד החודש ב-{multiSite.sites.length} אתרים
+            {siteHours !== undefined && <span className="text-slate-500 dark:text-slate-400">· באתר זה {formatHours(siteHours)}</span>}
+          </span>
+          <MultiSiteHoursChip info={multiSite} currentSiteId={breakdown.site_id ?? undefined} />
+        </div>
+      )}
+    </>
   );
 }

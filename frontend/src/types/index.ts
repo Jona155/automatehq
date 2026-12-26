@@ -247,6 +247,8 @@ export interface WorkCardMonthlyBreakdown {
   approved_total_hours: number;
   current_card_contribution_hours: number;
   projected_total_hours: number;
+  /** The employee's hours per site this month, when they worked at more than one. */
+  multi_site_hours?: MultiSiteHours | null;
 }
 
 // One card in an employee-month group — lightweight summary used to render the
@@ -276,6 +278,13 @@ export interface MatrixData {
   status_map: Record<string, string | null>; // employee_id -> review_status
   monthly_totals?: Record<string, number>; // employee_id -> manual monthly total (no per-day entries)
   other_site_days?: Record<string, number[]>; // employee_id -> days worked at another (unnamed) site
+  multi_site_hours?: Record<string, MultiSiteHours>; // employee_id -> hours per site, for employees split between sites
+}
+
+/** An employee's month split between sites: hours per site (most first) and in all. */
+export interface MultiSiteHours {
+  total: number;
+  sites: { site_id: string | null; site_name: string | null; hours: number }[];
 }
 
 export interface WorkCardExtraction {

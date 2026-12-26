@@ -166,6 +166,37 @@ class LiveViewTests(unittest.TestCase):
         self.assertEqual(alerts[('Bob', 'MISSING_DAYS')]['days'], [1, 2, 3])
         self.assertEqual([(r['full_name'], r['day'], r['text']) for r in payload['review']], [('Alice', 7, '7 to 4')])
 
+    def test_month_hours_alert_counts_every_site(self):
+        # Bob reports nothing here, but 30 hours at the South site: over the 30-hour limit.
+        for day in (10, 11, 12):
+            self._self(self.bob, day, 7, 17, site=self.south)
+        self._self(self.bob, 13, 7, 17, site=self.south, state='NEEDS_REVIEW')  # not settled: not counted
+        db.session.commit()
+        alerts = {(a['full_name'], a['kind']): a for a in self._live().get_json()['data']['alerts']}
+        self.assertEqual(alerts[('Bob', 'MONTH_HOURS')]['hours'], 30.0)
+        self.assertEqual(alerts[('Bob', 'MONTH_HOURS')]['site_hours'], 0.0)
+        # Alice reported only here: no split shown.
+        self.assertNotIn('site_hours', alerts[('Alice', 'MONTH_HOURS')])
+
+    def test_rows_carry_the_hours_at_every_site(self):
+        card = WorkCard(business_id=self.business.id, site_id=self.north.id, employee_id=self.bob.id,
+                        processing_month=MONTH, source='ADMIN_SINGLE', review_status='APPROVED')
+        db.session.add(card)
+        db.session.flush()
+        db.session.add_all([
+            WorkCardDayEntry(work_card_id=card.id, day_of_month=9, total_hours=8, source='MANUAL', is_valid=True),
+            WorkCardDayEntry(work_card_id=card.id, day_of_month=10, total_hours=6, source='MANUAL', is_valid=True,
+                             attributed_site_id=self.south.id),
+        ])
+        db.session.commit()
+        payload = self._live().get_json()['data']
+        bob, _ = self._row(payload, self.bob)
+        self.assertEqual(bob['multi_site_hours']['total'], 14.0)
+        self.assertEqual([(s['site_id'], s['hours']) for s in bob['multi_site_hours']['sites']],
+                         [(str(self.north.id), 8.0), (str(self.south.id), 6.0)])
+        alice, _ = self._row(payload, self.alice)
+        self.assertIsNone(alice['multi_site_hours'])
+
     def test_only_enabled_sites_and_only_the_right_roles(self):
         sites = self.client.get('/api/checkins/live/sites', headers=self.headers['admin']).get_json()['data']['sites']
         self.assertEqual([s['id'] for s in sites], [str(self.north.id)])

@@ -33,6 +33,7 @@ def make_employees(count, offset=0):
             id=_uid(1000 + n),
             passport_id=None if n % 11 == 0 else f'P{n:05d}',
             full_name=f'עובד{n} משפחה{n}' if n % 2 else f'Worker{n} Last{n}',
+            external_employee_id=None if n % 7 == 0 else str(2000 + n),
         ))
     return employees
 

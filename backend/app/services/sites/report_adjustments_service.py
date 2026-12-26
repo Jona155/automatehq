@@ -41,6 +41,7 @@ from .report_export import (
     load_salary_matrix_for_sites,
     other_site_labels_for_site,
 )
+from .multi_site_hours import load_multi_site_hours
 from .report_model import REPORT_SALARY, REPORT_SUMMARY, REPORT_TYPES, build_report_model
 
 MAX_NOTE_LENGTH = 2000
@@ -365,6 +366,10 @@ def build_report_payload(site, month, report_type, business_id, show_other_site_
         'days_at_other_sites': (
             [] if report_type == REPORT_SALARY
             else days_at_other_sites(business_id, site, month, [emp.id for emp in employees])
+        ),
+        # Employees whose month is split between sites: hours per site and in all.
+        'multi_site_hours': load_multi_site_hours(
+            business_id, month, [emp.id for emp in employees], approved_only=options['approved_only'],
         ),
         'adjustments': adjustments,
         # The note of a cell is the work card's day comment (plus any legacy

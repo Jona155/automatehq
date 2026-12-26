@@ -11,6 +11,7 @@ import {
   type LiveMonth,
 } from '../api/checkins';
 import Modal from '../components/Modal';
+import MultiSiteHoursChip from '../components/MultiSiteHoursChip';
 import MonthPicker from '../components/MonthPicker';
 
 /** Python weekday (Monday=0) → Hebrew day letter. */
@@ -38,7 +39,9 @@ const STATUS_SHORT: Record<string, string> = {
 const ALERTS: Record<LiveAlert['kind'], (alert: LiveAlert) => string> = {
   MISSING_DAYS: (a) => `${a.count} ימים בלי עבודה מדווחת (${(a.days ?? []).join(', ')})`,
   LONG_DAY: (a) => `יום ארוך מהסף (${(a.days ?? []).join(', ')})`,
-  MONTH_HOURS: (a) => `${formatHours(a.hours ?? 0)} שעות החודש, מעל הסף`,
+  MONTH_HOURS: (a) => (a.site_hours !== undefined
+    ? `${formatHours(a.hours ?? 0)} שעות החודש בכל האתרים (${formatHours(a.site_hours)} באתר זה), מעל הסף`
+    : `${formatHours(a.hours ?? 0)} שעות החודש, מעל הסף`),
   NOT_ANSWERING: () => 'הופסקה הפנייה: לא עונה כמה ימים ברצף',
 };
 
@@ -250,6 +253,9 @@ export default function LiveHoursPage() {
                           <th className="sticky right-0 z-10 bg-white text-right font-normal px-3 py-1 border-b border-slate-100 whitespace-nowrap">
                             <span className={row.is_active ? 'text-slate-900' : 'text-slate-400'}>{row.full_name}</span>
                             {row.paused && <span className="ms-1.5 text-[10px] text-amber-700">מושהה</span>}
+                            {row.multi_site_hours && (
+                              <MultiSiteHoursChip info={row.multi_site_hours} currentSiteId={data.site.id} className="ms-1.5" />
+                            )}
                           </th>
                           {data.weekdays.map((weekday, index) => {
                             const day = index + 1;
