@@ -27,6 +27,7 @@ export interface ReportModelEmployee {
   id: string;
   full_name: string;
   passport_id: string | null;
+  external_employee_id: string | null;
   row?: number;
   col?: number;
 }

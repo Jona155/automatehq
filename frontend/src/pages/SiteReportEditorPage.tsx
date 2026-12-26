@@ -1141,7 +1141,7 @@ export default function SiteReportEditorPage() {
                   <>
                     <span className="shrink-0 text-xs text-slate-500 dark:text-slate-400 pt-0.5 max-w-[45%]">
                       {selectedEmployee
-                        ? `${selectedEmployee.full_name}${selectedEmployee.passport_id ? ` · ${selectedEmployee.passport_id}` : ''}${selectedModelCell?.day ? ` · ${selectedModelCell.day}.${monthNumber}.${year}` : ''}`
+                        ? `${selectedEmployee.full_name}${selectedEmployee.passport_id ? ` · ${selectedEmployee.passport_id}` : ''}${selectedEmployee.external_employee_id ? ` · מס׳ סידורי ${selectedEmployee.external_employee_id}` : ''}${selectedModelCell?.day ? ` · ${selectedModelCell.day}.${monthNumber}.${year}` : ''}`
                         : selectedModelCell?.kind === 'calculated' ? 'תא מחושב' : 'תא מוגן'}
                     </span>
                     <span className="w-px self-stretch bg-slate-200 dark:bg-slate-700" />
