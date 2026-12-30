@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import MonthPicker from '../components/MonthPicker';
-import FolderFiles from '../components/drive/FolderFiles';
+import FolderFiles, { SELECT_CLASS } from '../components/drive/FolderFiles';
 import {
   CardLightbox,
   CardThumb,
@@ -23,8 +23,12 @@ import {
   getDriveEmployees,
   getDriveSites,
   driveErrorMessage,
+  uploadEmployeeFile,
+  uploadSiteFile,
   type DriveCard,
   type DriveEmployee,
+  type DriveEmployeeGroup,
+  type DriveEmployeeMonth,
   type DriveEmployeeMonths,
   type DriveSite,
   type DriveSiteMonth,
@@ -38,6 +42,12 @@ type Mode = 'sites' | 'employees';
 type Notice = (message: string, type: 'success' | 'error' | 'info') => void;
 
 const plural = (count: number, one: string, many: string) => (count === 1 ? one : `${count} ${many}`);
+
+/** "3 כרטיסים · קובץ אחד", leaving out what there is none of. */
+const materialText = (cards: number, files: number) => [
+  cards ? plural(cards, 'כרטיס אחד', 'כרטיסים') : null,
+  files ? plural(files, 'קובץ אחד', 'קבצים') : null,
+].filter(Boolean).join(' · ');
 
 /** Loads ``load()`` whenever ``key`` changes; ``data`` is null while loading. */
 function useLoad<T>(key: string | null, load: () => Promise<T>) {
@@ -60,10 +70,12 @@ function useLoad<T>(key: string | null, load: () => Promise<T>) {
   return {
     data: fresh ? state.data : null,
     error: fresh ? state.error : null,
-    /** Changes the loaded data in place; ignored once something else was loaded (e.g. an upload that ends after the user moved on). */
-    update: (change: (data: T) => T) => setState((prev) => (
-      prev.key === key && prev.data !== null ? { ...prev, data: change(prev.data) } : prev
-    )),
+    /** Loads again without clearing the screen; ignored if the user moved on meanwhile. */
+    refresh: () => {
+      load()
+        .then((data) => setState((prev) => (prev.key === key ? { key, data, error: null } : prev)))
+        .catch(() => {});
+    },
   };
 }
 
@@ -123,11 +135,7 @@ function SitesRoot({ search, onOpen }: { search: string; onOpen: (site: DriveSit
           muted={site.month_count === 0}
           subtitle={site.month_count === 0
             ? 'אין עדיין חומרים'
-            : [
-              plural(site.month_count, 'חודש אחד', 'חודשים'),
-              site.card_count ? plural(site.card_count, 'כרטיס אחד', 'כרטיסים') : null,
-              site.file_count ? plural(site.file_count, 'קובץ אחד', 'קבצים') : null,
-            ].filter(Boolean).join(' · ')}
+            : `${plural(site.month_count, 'חודש אחד', 'חודשים')} · ${materialText(site.card_count, site.file_count)}`}
           badge={!site.is_active ? <span className="text-[10px] rounded bg-slate-100 dark:bg-slate-700 px-1.5 py-0.5 text-slate-500">לא פעיל</span> : undefined}
           onOpen={() => onOpen(site)}
         />
@@ -146,7 +154,7 @@ function EmployeesRoot({ search, onOpen }: { search: string; onOpen: (employee: 
   if (error) return <EmptyState icon="error" text={error} />;
   if (!data) return <Loading />;
   if (data.employees.length === 0) {
-    return <EmptyState icon="search_off" text={query ? 'לא נמצאו עובדים' : 'אין עדיין עובדים עם כרטיסי עבודה'} />;
+    return <EmptyState icon="search_off" text={query ? 'לא נמצאו עובדים' : 'אין עובדים'} />;
   }
   return (
     <>
@@ -161,11 +169,12 @@ function EmployeesRoot({ search, onOpen }: { search: string; onOpen: (employee: 
             icon="folder_shared"
             accent="text-sky-400"
             title={employee.full_name}
+            muted={employee.month_count === 0}
             subtitle={
               <>
                 {employee.passport_id && <span dir="ltr">{employee.passport_id}</span>}
                 {employee.passport_id && ' · '}
-                {plural(employee.month_count, 'חודש אחד', 'חודשים')}
+                {employee.month_count ? plural(employee.month_count, 'חודש אחד', 'חודשים') : 'אין עדיין חומרים'}
                 {employee.site_name && <span className="block truncate">{employee.site_name}</span>}
               </>
             }
@@ -183,14 +192,6 @@ const currentMonth = () => {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 };
-
-/** The site's month list after its files in ``month`` changed: like the server, a month is listed only while it holds something. */
-function withMonthFiles(data: DriveSiteMonths, month: string, files: number): DriveSiteMonths {
-  const entry = data.months.find((m) => m.month === month) ?? { month, cards: 0, employees: 0, files: 0 };
-  const months = data.months.filter((m) => m.month !== month);
-  if (entry.cards || files) months.push({ ...entry, files });
-  return { ...data, months: months.sort((a, b) => b.month.localeCompare(a.month)) };
-}
 
 /** Opens any month's folder, including one that holds nothing yet; it is kept once a file is added to it. */
 function AddMonth({ onOpen }: { onOpen: (month: string) => void }) {
@@ -259,10 +260,10 @@ function SiteMonths({ data, onOpen, readOnly }: { data: DriveSiteMonths; onOpen:
   );
 }
 
-function SiteMonthFolder({ data, onFiles, onOpenEmployee, onNotice, readOnly }: {
+function SiteMonthFolder({ data, onChanged, onOpenEmployee, onNotice, readOnly }: {
   data: DriveSiteMonth;
   readOnly: boolean;
-  onFiles: (files: DriveSiteMonth['files']) => void;
+  onChanged: () => void;
   onOpenEmployee: (employeeKey: string) => void;
   onNotice: Notice;
 }) {
@@ -297,9 +298,9 @@ function SiteMonthFolder({ data, onFiles, onOpenEmployee, onNotice, readOnly }: 
       )}
 
       <section>
-        <SectionTitle icon="photo_library">כרטיסי עבודה</SectionTitle>
+        <SectionTitle icon="group">עובדים</SectionTitle>
         {data.employees.length === 0
-          ? <p className="text-sm text-slate-400">אין כרטיסי עבודה לאתר בחודש זה.</p>
+          ? <p className="text-sm text-slate-400">אין חומרים של עובדים באתר בחודש זה.</p>
           : (
             <Grid>
               {data.employees.map((group) => (
@@ -309,7 +310,7 @@ function SiteMonthFolder({ data, onFiles, onOpenEmployee, onNotice, readOnly }: 
                   icon="folder_shared"
                   accent="text-sky-400"
                   title={group.full_name ?? 'לא משויכים'}
-                  subtitle={`${group.passport_id ? `${group.passport_id} · ` : ''}${plural(group.cards.length, 'כרטיס אחד', 'כרטיסים')}`}
+                  subtitle={`${group.passport_id ? `${group.passport_id} · ` : ''}${materialText(group.cards.length, group.files.length)}`}
                   onOpen={() => onOpenEmployee(group.employee_id ?? 'unassigned')}
                 />
               ))}
@@ -317,7 +318,14 @@ function SiteMonthFolder({ data, onFiles, onOpenEmployee, onNotice, readOnly }: 
           )}
       </section>
 
-      <FolderFiles siteId={data.site.id} month={data.month} files={data.files} onChange={onFiles} onNotice={onNotice} readOnly={readOnly} />
+      <FolderFiles
+        files={data.files}
+        upload={(file, kind) => uploadSiteFile(data.site.id, data.month, file, kind)}
+        onChanged={onChanged}
+        emptyText={readOnly ? 'אין קבצים לאתר בחודש זה.' : 'אין קבצים. אפשר להוסיף כאן קבצי Excel, PDF ומסמכים נוספים לאתר בחודש זה.'}
+        onNotice={onNotice}
+        readOnly={readOnly}
+      />
     </div>
   );
 }
@@ -337,10 +345,87 @@ function CardsGrid({ cards, title, showSite }: { cards: DriveCard[]; title: stri
   );
 }
 
+const EMPLOYEE_FILES_EMPTY = 'אין קבצים. אפשר להוסיף כאן מסמכים וכרטיסי עבודה של העובד לחודש זה.';
+
+/** One employee's cards and files in a site's month. */
+function SiteEmployeeFolder({ data, employeeId, group, onChanged, onNotice, readOnly }: {
+  data: DriveSiteMonth;
+  employeeId: string | null;
+  group: DriveEmployeeGroup | undefined;
+  onChanged: () => void;
+  onNotice: Notice;
+  readOnly: boolean;
+}) {
+  const cards = group?.cards ?? [];
+  return (
+    <div className="space-y-6">
+      {(cards.length > 0 || !employeeId) && <CardsGrid cards={cards} title={group?.full_name ?? 'כרטיס עבודה'} />}
+      {employeeId && (
+        <FolderFiles
+          files={group?.files ?? []}
+          upload={(file, kind) => uploadEmployeeFile(employeeId, data.month, data.site.id, file, kind)}
+          onChanged={onChanged}
+          emptyText={readOnly ? 'אין קבצים לעובד בחודש זה.' : EMPLOYEE_FILES_EMPTY}
+          onNotice={onNotice}
+          readOnly={readOnly}
+        />
+      )}
+    </div>
+  );
+}
+
 // --- by employee ------------------------------------------------------------------------
 
-function EmployeeMonths({ data, onOpen }: { data: DriveEmployeeMonths; onOpen: (month: string) => void }) {
-  if (data.months.length === 0) return <EmptyState icon="folder_off" text="אין לעובד כרטיסי עבודה" />;
+/** An employee's month: their cards and files from every site. A new file is filed under their current site unless another is chosen. */
+function EmployeeMonthFolder({ data, onChanged, onNotice, readOnly }: {
+  data: DriveEmployeeMonth;
+  onChanged: () => void;
+  onNotice: Notice;
+  readOnly: boolean;
+}) {
+  const { data: sites } = useLoad(readOnly ? null : 'sites', getDriveSites);
+  const [siteId, setSiteId] = useState(data.employee.site_id ?? '');
+  return (
+    <div className="space-y-6">
+      {data.cards.length > 0 && <CardsGrid cards={data.cards} title={data.employee.full_name} showSite />}
+      <FolderFiles
+        files={data.files}
+        upload={siteId ? (file, kind) => uploadEmployeeFile(data.employee.id, data.month, siteId, file, kind) : null}
+        onChanged={onChanged}
+        emptyText={readOnly ? 'אין קבצים לעובד בחודש זה.' : EMPLOYEE_FILES_EMPTY}
+        showSite
+        options={(
+          <select
+            value={siteId}
+            onChange={(e) => setSiteId(e.target.value)}
+            aria-label="אתר"
+            data-testid="folder-file-site"
+            className={SELECT_CLASS}
+          >
+            <option value="" disabled>{sites ? 'בחירת אתר' : 'טוען…'}</option>
+            {/* The current site may be missing from the list: still loading, or closed and empty. */}
+            {data.employee.site_id && !sites?.some((site) => site.id === data.employee.site_id) && (
+              <option value={data.employee.site_id}>האתר הנוכחי</option>
+            )}
+            {(sites ?? []).map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
+          </select>
+        )}
+        onNotice={onNotice}
+        readOnly={readOnly}
+      />
+    </div>
+  );
+}
+
+function EmployeeMonths({ data, onOpen, readOnly }: { data: DriveEmployeeMonths; onOpen: (month: string) => void; readOnly: boolean }) {
+  if (data.months.length === 0) {
+    return (
+      <EmptyState
+        icon="folder_off"
+        text={readOnly ? 'עדיין אין חומרים לעובד' : 'עדיין אין חומרים לעובד. לחצו על "הוספת חודש" כדי לפתוח תיקייה ולהוסיף קבצים.'}
+      />
+    );
+  }
   return (
     <Grid>
       {data.months.map((m) => (
@@ -348,7 +433,7 @@ function EmployeeMonths({ data, onOpen }: { data: DriveEmployeeMonths; onOpen: (
           key={m.month}
           testId="drive-month"
           title={monthTitle(m.month)}
-          subtitle={<>{plural(m.cards, 'כרטיס אחד', 'כרטיסים')}<span className="block truncate">{m.sites.join(', ')}</span></>}
+          subtitle={<>{materialText(m.cards, m.files)}<span className="block truncate">{m.sites.join(', ')}</span></>}
           onOpen={() => onOpen(m.month)}
         />
       ))}
@@ -391,6 +476,9 @@ export default function DrivePage() {
   const employeeMonth = useLoad(employeeId && month ? `emm:${employeeId}:${month}` : null, () => getEmployeeMonth(employeeId!, month!));
   const [busy, run] = useDownload(showToast);
 
+  const siteChanged = () => { siteMonth.refresh(); siteMonths.refresh(); };
+  const employeeChanged = () => { employeeMonth.refresh(); employeeMonths.refresh(); };
+
   const atRoot = !siteId && !employeeId;
 
   // --- breadcrumb ---
@@ -407,12 +495,12 @@ export default function DrivePage() {
   const folderGroup = folderEmployee
     ? siteMonth.data?.employees.find((g) => (g.employee_id ?? 'unassigned') === folderEmployee)
     : undefined;
-  if (folderEmployee) crumbs.push({ label: folderGroup?.full_name ?? (folderEmployee === 'unassigned' ? 'לא משויכים' : '…'), to: null });
+  if (folderEmployee) crumbs.push({ label: folderGroup?.full_name ?? (folderEmployee === 'unassigned' ? 'לא משויכים' : siteMonth.data ? 'עובד' : '…'), to: null });
 
   // --- folder actions ---
   let actions: ReactNode = null;
-  if (siteId && !month && siteMonths.data && canEdit) {
-    actions = <AddMonth key={siteId} onOpen={(m) => go({ month: m })} />;
+  if (canEdit && !month && (siteMonths.data || employeeMonths.data)) {
+    actions = <AddMonth key={siteId ?? employeeId} onOpen={(m) => go({ month: m })} />;
   } else if (siteId && month && !folderEmployee && siteMonth.data) {
     const name = siteMonth.data.site.name;
     actions = (
@@ -460,10 +548,7 @@ export default function DrivePage() {
       ? (
         <SiteMonthFolder
           data={siteMonth.data}
-          onFiles={(files) => {
-            siteMonth.update((data) => ({ ...data, files }));
-            siteMonths.update((data) => withMonthFiles(data, month, files.length));
-          }}
+          onChanged={siteChanged}
           onOpenEmployee={(key) => go({ emp: key })}
           onNotice={showToast}
           readOnly={!canEdit}
@@ -472,13 +557,22 @@ export default function DrivePage() {
       : failed(siteMonth.error);
   } else if (folderEmployee) {
     body = siteMonth.data
-      ? <CardsGrid cards={folderGroup?.cards ?? []} title={folderGroup?.full_name ?? 'כרטיס עבודה'} />
+      ? (
+        <SiteEmployeeFolder
+          data={siteMonth.data}
+          employeeId={folderEmployee === 'unassigned' ? null : folderEmployee}
+          group={folderGroup}
+          onChanged={siteChanged}
+          onNotice={showToast}
+          readOnly={!canEdit}
+        />
+      )
       : failed(siteMonth.error);
   } else if (employeeId && !month) {
-    body = employeeMonths.data ? <EmployeeMonths data={employeeMonths.data} onOpen={(m) => go({ month: m })} /> : failed(employeeMonths.error);
+    body = employeeMonths.data ? <EmployeeMonths data={employeeMonths.data} onOpen={(m) => go({ month: m })} readOnly={!canEdit} /> : failed(employeeMonths.error);
   } else {
     body = employeeMonth.data
-      ? <CardsGrid cards={employeeMonth.data.cards} title={employeeMonth.data.employee.full_name} showSite />
+      ? <EmployeeMonthFolder data={employeeMonth.data} onChanged={employeeChanged} onNotice={showToast} readOnly={!canEdit} />
       : failed(employeeMonth.error);
   }
 

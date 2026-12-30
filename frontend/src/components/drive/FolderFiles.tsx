@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import {
   deleteDriveFile,
   downloadDriveFile,
-  uploadSiteFile,
   driveErrorMessage,
   type DriveFile,
+  type DriveFileKind,
 } from '../../api/drive';
 import { downloadBlobFile } from '../../utils/fileDownload';
 import { formatDateTime, formatSize } from './DriveParts';
@@ -25,41 +25,55 @@ const ICONS: Record<string, { icon: string; className: string }> = {
   zip: { icon: 'folder_zip', className: 'text-amber-500' },
 };
 
+export const SELECT_CLASS = 'h-8 max-w-[12rem] rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-2 text-xs';
+
 interface FolderFilesProps {
-  siteId: string;
-  /** 'YYYY-MM' */
-  month: string;
   files: DriveFile[];
-  onChange: (files: DriveFile[]) => void;
+  /** Saves one file to this folder; null while something is missing (e.g. no site chosen). */
+  upload: ((file: File, kind: DriveFileKind) => Promise<void>) | null;
+  /** The folder's files changed on the server. */
+  onChanged: () => void;
+  /** Shown while there are no files. */
+  emptyText: string;
+  /** Extra upload choices, beside the kind. */
+  options?: ReactNode;
+  /** Name each file's site (an employee's files may be from several). */
+  showSite?: boolean;
   onNotice: (message: string, type: 'success' | 'error' | 'info') => void;
   /** View-only: list and download, no upload. */
   readOnly?: boolean;
 }
 
-/** Files added to a site's month folder (Excel, PDF…): upload, download, delete. */
-export default function FolderFiles({ siteId, month, files, onChange, onNotice, readOnly = false }: FolderFilesProps) {
+/** The files added to a month folder, of a site or an employee (Excel, PDF…): upload, download, delete. */
+export default function FolderFiles({
+  files, upload: save, onChanged, emptyText, options, showSite = false, onNotice, readOnly = false,
+}: FolderFilesProps) {
+  const [kind, setKind] = useState<DriveFileKind>('DOCUMENT');
   const [uploading, setUploading] = useState(0);
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const update = (next: DriveFile[]) => onChange(next);
-
   const upload = async (list: FileList | File[]) => {
     const items = Array.from(list);
-    if (!items.length) return;
+    if (!items.length || uploading > 0) return;
+    if (!save) {
+      onNotice('יש לבחור אתר לפני העלאת קובץ', 'error');
+      return;
+    }
     setUploading(items.length);
-    let latest: DriveFile[] | null = null;
+    let added = 0;
     for (const file of items) {
       try {
-        latest = await uploadSiteFile(siteId, month, file);
+        await save(file, kind);
+        added += 1;
       } catch (err) {
         onNotice(`${file.name}: ${await driveErrorMessage(err, 'ההעלאה נכשלה')}`, 'error');
       }
       setUploading((n) => n - 1);
     }
-    if (latest) {
-      update(latest);
-      onNotice(items.length > 1 ? `${items.length} קבצים נוספו` : 'הקובץ נוסף לתיקייה', 'success');
+    if (added) {
+      onChanged();
+      onNotice(added > 1 ? `${added} קבצים נוספו` : 'הקובץ נוסף לתיקייה', 'success');
     }
   };
 
@@ -75,7 +89,7 @@ export default function FolderFiles({ siteId, month, files, onChange, onNotice, 
     if (!window.confirm(`למחוק את ${file.file_name}?`)) return;
     try {
       await deleteDriveFile(file.id);
-      update(files.filter((f) => f.id !== file.id));
+      onChanged();
     } catch (err) {
       onNotice(await driveErrorMessage(err, 'המחיקה נכשלה'), 'error');
     }
@@ -89,12 +103,23 @@ export default function FolderFiles({ siteId, month, files, onChange, onNotice, 
       onDrop={readOnly ? undefined : (e) => { e.preventDefault(); setDragging(false); void upload(e.dataTransfer.files); }}
       className={`rounded-xl border bg-white dark:bg-slate-800 ${dragging ? 'border-primary border-dashed bg-primary/5' : 'border-slate-200 dark:border-slate-700'}`}
     >
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-100 dark:border-slate-700">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-slate-100 dark:border-slate-700">
         <span className="material-symbols-outlined text-[18px] text-slate-400">attach_file</span>
         <span className="text-sm font-semibold flex-1">קבצים</span>
         {!readOnly && (
           <>
             <span className="text-xs text-slate-400 hidden sm:inline">אפשר לגרור קבצים לכאן</span>
+            {options}
+            <select
+              value={kind}
+              onChange={(e) => setKind(e.target.value as DriveFileKind)}
+              aria-label="סוג המסמך"
+              data-testid="folder-file-kind"
+              className={SELECT_CLASS}
+            >
+              <option value="DOCUMENT">מסמך</option>
+              <option value="WORK_CARD">כרטיס עבודה</option>
+            </select>
             <input
               ref={inputRef}
               type="file"
@@ -116,11 +141,12 @@ export default function FolderFiles({ siteId, month, files, onChange, onNotice, 
           </>
         )}
       </div>
-      {files.length === 0 && (
-        <p className="px-3 py-4 text-sm text-slate-400">
-          {readOnly ? 'אין קבצים לאתר בחודש זה.' : 'אין קבצים. אפשר להוסיף כאן קבצי Excel, PDF ומסמכים נוספים לאתר בחודש זה.'}
+      {!readOnly && kind === 'WORK_CARD' && (
+        <p className="px-3 py-2 text-xs text-amber-800 bg-amber-50 dark:bg-amber-900/20 dark:text-amber-200" data-testid="stored-card-note">
+          כרטיס עבודה שמועלה כאן נשמר כקובץ בלבד: השעות שבו לא נקלטות ולא נכנסות לדוחות.
         </p>
       )}
+      {files.length === 0 && <p className="px-3 py-4 text-sm text-slate-400">{emptyText}</p>}
       {files.length > 0 && (
         <ul className="divide-y divide-slate-100 dark:divide-slate-700">
           {files.map((file) => {
@@ -134,6 +160,10 @@ export default function FolderFiles({ siteId, month, files, onChange, onNotice, 
                     {file.file_name}
                   </button>
                   <div className="text-[11px] text-slate-500">
+                    {file.kind === 'WORK_CARD' && (
+                      <span className="me-1 rounded bg-amber-100 dark:bg-amber-900/40 px-1.5 py-0.5 text-amber-800 dark:text-amber-200">כרטיס עבודה · לשמירה בלבד</span>
+                    )}
+                    {showSite && file.site_name && <span className="font-semibold text-primary">{file.site_name} · </span>}
                     {formatSize(file.size_bytes)} · {file.uploaded_by ?? ''} · {formatDateTime(file.created_at)}
                   </div>
                 </div>
