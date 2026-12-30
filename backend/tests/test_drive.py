@@ -203,7 +203,7 @@ class DriveTests(unittest.TestCase):
 
     def test_field_manager_employees_are_limited_to_their_sites(self):
         names = [e['full_name'] for e in self._data('/employees', 'field')['employees']]
-        self.assertEqual(names, ['Alice Cohen', 'Bob Levi'])
+        self.assertEqual(names, ['Alice Cohen', 'Bob Levi', 'Carol NoCards'])
         # Alice's March card is at South: not visible to North's field manager.
         months = self._data(f'/employees/{self.alice.id}/months', 'field')['months']
         self.assertEqual([m['month'] for m in months], ['2026-02'])
@@ -290,7 +290,7 @@ class DriveTests(unittest.TestCase):
     def test_employee_list_and_search(self):
         data = self._data('/employees')
         names = [e['full_name'] for e in data['employees']]
-        self.assertEqual(names, ['Alice Cohen', 'Bob Levi'])  # Carol has no cards
+        self.assertEqual(names, ['Alice Cohen', 'Bob Levi', 'Carol NoCards'])  # active: listed without cards
         alice = data['employees'][0]
         self.assertEqual((alice['month_count'], alice['card_count'], alice['last_month']), (2, 2, '2026-03'))
         self.assertEqual([e['full_name'] for e in self._data('/employees', q='levi')['employees']], ['Bob Levi'])
@@ -319,6 +319,85 @@ class DriveTests(unittest.TestCase):
     def test_card_file(self):
         response = self._get(f'/cards/{self.alice_feb.id}/file')
         self.assertEqual(response.data, PNG)
+
+    # --- files of an employee ---
+
+    def _upload_employee(self, who='accountant', employee=None, month='2026-05', name='id.pdf', **form):
+        return self.client.post(
+            f'/api/drive/employees/{(employee or self.carol).id}/months/{month}/files', headers=self.headers[who],
+            data={'file': (BytesIO(b'doc'), name), **form}, content_type='multipart/form-data',
+        )
+
+    def test_employee_file_shows_in_both_views(self):
+        response = self._upload_employee()
+        self.assertEqual(response.status_code, 201, response.get_data(as_text=True))
+        item = response.get_json()['data'][0]
+        self.assertEqual((item['site_name'], item['kind']), (self.site.site_name, 'DOCUMENT'))  # her current site
+        self.assertEqual(self._data(f'/employees/{self.carol.id}/months')['months'],
+                         [{'month': '2026-05', 'cards': 0, 'files': 1, 'sites': [self.site.site_name]}])
+        carol = self._data('/employees', q='carol')['employees'][0]
+        self.assertEqual((carol['month_count'], carol['card_count'], carol['file_count'], carol['last_month']),
+                         (1, 0, 1, '2026-05'))
+        # In the site's month she has a folder of her own; the site's files stay apart.
+        self._upload(month='2026-05')
+        folder = self._data(f'/sites/{self.site.id}/months/2026-05')
+        self.assertEqual([(g['full_name'], len(g['cards']), len(g['files'])) for g in folder['employees']],
+                         [('Carol NoCards', 0, 1)])
+        self.assertEqual([f['file_name'] for f in folder['files']], ['hours.xlsx'])
+        self.assertIn({'month': '2026-05', 'cards': 0, 'employees': 1, 'files': 2},
+                      self._data(f'/sites/{self.site.id}/months')['months'])
+        # And in both ZIPs.
+        names = zipfile.ZipFile(BytesIO(self._get(f'/sites/{self.site.id}/months/2026-05/zip').data)).namelist()
+        self.assertTrue(any('/files/Carol' in n and n.endswith('/id.pdf') for n in names), names)
+        names = zipfile.ZipFile(BytesIO(self._get(f'/employees/{self.carol.id}/months/2026-05/zip').data)).namelist()
+        self.assertEqual([n.split('/', 1)[1] for n in names], ['files/id.pdf'])
+
+    def test_card_and_file_of_one_employee_count_once(self):
+        self._upload_employee(employee=self.alice, month='2026-02')
+        north = self._data(f'/sites/{self.site.id}/months')['months'][0]
+        self.assertEqual((north['cards'], north['employees'], north['files']), (3, 2, 1))
+        alice = self._data('/employees', q='alice')['employees'][0]
+        self.assertEqual((alice['month_count'], alice['card_count'], alice['file_count']), (2, 2, 1))
+
+    def test_stored_work_card_never_becomes_a_work_card(self):
+        before = WorkCard.query.filter_by(business_id=self.business_id).count()
+        item = self._upload_employee(name='card.png', kind='WORK_CARD', site_id=str(self.site_b.id)).get_json()['data'][0]
+        self.assertEqual((item['kind'], item['site_name']), ('WORK_CARD', self.site_b.site_name))
+        self.assertEqual(WorkCard.query.filter_by(business_id=self.business_id).count(), before)
+        self.assertEqual(self._upload_employee(kind='OTHER').status_code, 400)
+
+    def test_employee_file_needs_a_site_in_reach(self):
+        self.assertEqual(self._upload_employee(site_id=str(self.foreign_site.id)).status_code, 404)
+        self.assertEqual(self._upload_employee(site_id='nope').status_code, 404)
+        self.assertEqual(self._upload_employee('operator').status_code, 403)
+        self.carol.site_id = None
+        db.session.commit()
+        self.assertEqual(self._upload_employee().status_code, 400)
+
+    def test_field_manager_employee_files_follow_their_sites(self):
+        self.assertEqual(self._upload_employee('field').status_code, 201)
+        self.assertEqual(self._upload_employee('field', site_id=str(self.site_b.id)).status_code, 404)
+        self.assertEqual(self._upload_employee('admin', site_id=str(self.site_b.id)).status_code, 201)
+        self.assertEqual(len(self._data(f'/employees/{self.carol.id}/months/2026-05', 'field')['files']), 1)
+        self.assertEqual(len(self._data(f'/employees/{self.carol.id}/months/2026-05')['files']), 2)
+        # After she moves to South her file at North is still theirs to see.
+        self.carol.site_id = self.site_b.id
+        db.session.commit()
+        self.assertEqual(self._data('/employees', 'field', q='carol')['total'], 1)
+        self.assertIsNone(self._data(f'/employees/{self.carol.id}/months', 'field')['employee']['site_id'])
+        # Someone who was never at North is out of reach.
+        dan = Employee(business_id=self.business_id, site_id=self.site_b.id, full_name='Dan South', is_active=True)
+        db.session.add(dan)
+        db.session.commit()
+        self.assertEqual(self._get(f'/employees/{dan.id}/months', 'field').status_code, 404)
+        self.assertEqual(self._upload_employee('field', employee=dan, site_id=str(self.site.id)).status_code, 404)
+
+    def test_inactive_employees_are_listed_only_with_material(self):
+        self.carol.is_active = False
+        db.session.commit()
+        self.assertEqual(self._data('/employees', q='carol')['total'], 0)
+        self._upload_employee()
+        self.assertEqual(self._data('/employees', q='carol')['total'], 1)
 
     # --- files ---
 

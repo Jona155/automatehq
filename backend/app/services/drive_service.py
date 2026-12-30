@@ -4,18 +4,21 @@ Everything is read live — work cards as they are now, the site reports built
 exactly like the downloads — and organised two ways:
 
   by site:      site › months with material › reports, work cards (by employee), files
-  by employee:  employee › months with cards › the employee's work cards (any site)
+  by employee:  employee › months with material › the employee's work cards and files (any site)
 
-A month folder exists only when something is in it: a work card filed under
-the site (or assigned to the employee), or a file added to the site's month.
+A month is listed only when something is in it: a work card filed under the
+site (or assigned to the employee), or an added file. Any other month can still
+be opened, and is listed once a file is added to it. A file may be tagged to an
+employee as well as to its site and month, and then shows in both views.
 """
 import logging
 import os
+import uuid
 import zipfile
 from datetime import datetime
 from io import BytesIO
 
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, literal, or_
 from sqlalchemy.orm import joinedload, load_only
 
 from ..extensions import db
@@ -35,6 +38,7 @@ REPORT_TITLES = {REPORT_SUMMARY: 'סיכום חודשי', REPORT_SALARY: 'דוח
 # Cards the drive never shows: rejected ones, and PDF parents being split into cards.
 HIDDEN_CARD_STATUSES = ('REJECTED', 'SPLITTING')
 EMPLOYEE_LIST_LIMIT = 200
+FILE_KINDS = ('DOCUMENT', 'WORK_CARD')
 FILE_MAX_BYTES = 20 * 1024 * 1024
 FILE_EXTENSIONS = {'xlsx', 'xls', 'xlsm', 'csv', 'pdf', 'doc', 'docx', 'txt', 'png', 'jpg', 'jpeg', 'zip'}
 
@@ -58,6 +62,9 @@ class Scope:
 
     def card_filter(self):
         return [] if self.site_ids is None else [WorkCard.site_id.in_(list(self.site_ids))]
+
+    def file_filter(self):
+        return [] if self.site_ids is None else [DriveFile.site_id.in_(list(self.site_ids))]
 
 
 FULL = Scope()
@@ -109,6 +116,12 @@ def _visible_cards(business_id, scope=FULL):
     )
 
 
+def _files(business_id, scope=FULL, employee_id=None):
+    """The added files in ``scope``, optionally only those of one employee."""
+    query = DriveFile.query.filter(DriveFile.business_id == business_id, *scope.file_filter())
+    return query if employee_id is None else query.filter(DriveFile.employee_id == employee_id)
+
+
 def _site_or_404(business_id, site_id, scope=FULL):
     site = Site.query.filter_by(id=site_id, business_id=business_id).first()
     if site is None or not scope.allows(site.id):
@@ -117,10 +130,12 @@ def _site_or_404(business_id, site_id, scope=FULL):
 
 
 def _employee_or_404(business_id, employee_id, scope=FULL):
-    """The employee; a user limited to some sites sees only employees with cards there."""
+    """The employee; a user limited to some sites sees only employees who are
+    at one of them now, or have cards or files there."""
     employee = Employee.query.filter_by(id=employee_id, business_id=business_id).first()
-    if employee is not None and scope.site_ids is not None:
-        if not _visible_cards(business_id, scope).filter(WorkCard.employee_id == employee.id).first():
+    if employee is not None and not scope.allows(employee.site_id):
+        cards = _visible_cards(business_id, scope).filter(WorkCard.employee_id == employee.id)
+        if cards.with_entities(WorkCard.id).first() is None and not _files(business_id, scope, employee.id).count():
             employee = None
     if employee is None:
         raise DriveError('Employee not found', 404)
@@ -133,27 +148,27 @@ def _site_month_stats(business_id, site_id=None, scope=FULL):
     """{site_id: {month: {'cards', 'employees', 'files'}}} for months with material."""
     cards = (
         _visible_cards(business_id, scope)
-        .with_entities(
-            WorkCard.site_id, WorkCard.processing_month,
-            func.count(WorkCard.id), func.count(func.distinct(WorkCard.employee_id)),
-        )
+        .with_entities(WorkCard.site_id, WorkCard.processing_month, WorkCard.employee_id, func.count(WorkCard.id))
         .filter(WorkCard.site_id.isnot(None))
     )
-    files = (
-        db.session.query(DriveFile.site_id, DriveFile.processing_month, func.count(DriveFile.id))
-        .filter(DriveFile.business_id == business_id)
+    files = _files(business_id, scope).with_entities(
+        DriveFile.site_id, DriveFile.processing_month, DriveFile.employee_id, func.count(DriveFile.id),
     )
     if site_id is not None:
         cards = cards.filter(WorkCard.site_id == site_id)
         files = files.filter(DriveFile.site_id == site_id)
-    if scope.site_ids is not None:
-        files = files.filter(DriveFile.site_id.in_(list(scope.site_ids)))
-    stats = {}
-    for sid, month, card_count, employee_count in cards.group_by(WorkCard.site_id, WorkCard.processing_month).all():
-        stats.setdefault(sid, {})[month] = {'cards': card_count, 'employees': employee_count, 'files': 0}
-    for sid, month, file_count in files.group_by(DriveFile.site_id, DriveFile.processing_month).all():
-        entry = stats.setdefault(sid, {}).setdefault(month, {'cards': 0, 'employees': 0, 'files': 0})
-        entry['files'] = file_count
+    stats, people = {}, {}
+    for counted, rows in (
+        ('cards', cards.group_by(WorkCard.site_id, WorkCard.processing_month, WorkCard.employee_id).all()),
+        ('files', files.group_by(DriveFile.site_id, DriveFile.processing_month, DriveFile.employee_id).all()),
+    ):
+        for sid, month, employee_id, count in rows:
+            entry = stats.setdefault(sid, {}).setdefault(month, {'cards': 0, 'employees': 0, 'files': 0})
+            entry[counted] += count
+            if employee_id:
+                seen = people.setdefault((sid, month), set())
+                seen.add(employee_id)
+                entry['employees'] = len(seen)
     return stats
 
 
@@ -188,47 +203,70 @@ def list_sites(business_id, scope=FULL):
 
 
 def list_employees(business_id, query=None, limit=EMPLOYEE_LIST_LIMIT, scope=FULL):
-    """Employees with at least one work card in the drive, matching ``query``
-    (name or passport). Returns (employees, total_matching)."""
-    stats = (
+    """Every active employee in scope, plus inactive ones that still have
+    material, matching ``query`` (name or passport). A user limited to some
+    sites gets the employees who are there now or have material there.
+    Returns (employees, total_matching)."""
+    cards = (
         _visible_cards(business_id, scope)
         .with_entities(
-            WorkCard.employee_id.label('employee_id'),
-            func.count(func.distinct(WorkCard.processing_month)).label('months'),
-            func.count(WorkCard.id).label('cards'),
-            func.max(WorkCard.processing_month).label('last_month'),
+            WorkCard.employee_id.label('employee_id'), WorkCard.processing_month.label('month'),
+            func.count(WorkCard.id).label('cards'), literal(0).label('files'),
         )
         .filter(WorkCard.employee_id.isnot(None))
-        .group_by(WorkCard.employee_id)
+        .group_by(WorkCard.employee_id, WorkCard.processing_month)
+    )
+    files = (
+        _files(business_id, scope)
+        .with_entities(
+            DriveFile.employee_id.label('employee_id'), DriveFile.processing_month.label('month'),
+            literal(0).label('cards'), func.count(DriveFile.id).label('files'),
+        )
+        .filter(DriveFile.employee_id.isnot(None))
+        .group_by(DriveFile.employee_id, DriveFile.processing_month)
+    )
+    material = cards.union_all(files).subquery()
+    stats = (
+        db.session.query(
+            material.c.employee_id.label('employee_id'),
+            func.count(func.distinct(material.c.month)).label('months'),
+            func.sum(material.c.cards).label('cards'),
+            func.sum(material.c.files).label('files'),
+            func.max(material.c.month).label('last_month'),
+        )
+        .group_by(material.c.employee_id)
         .subquery()
     )
+    present = Employee.is_active.is_(True)
+    if scope.site_ids is not None:
+        present = and_(present, Employee.site_id.in_(list(scope.site_ids)))
     rows = (
-        db.session.query(Employee, stats.c.months, stats.c.cards, stats.c.last_month)
-        .join(stats, stats.c.employee_id == Employee.id)
-        .filter(Employee.business_id == business_id)
+        db.session.query(
+            Employee, Site.site_name, stats.c.months, stats.c.cards, stats.c.files, stats.c.last_month,
+        )
+        .outerjoin(stats, stats.c.employee_id == Employee.id)
+        .outerjoin(Site, Site.id == Employee.site_id)
+        .filter(Employee.business_id == business_id, or_(present, stats.c.employee_id.isnot(None)))
     )
     text = (query or '').strip()
     if text:
         like = f'%{text}%'
         rows = rows.filter(or_(Employee.full_name.ilike(like), Employee.passport_id.ilike(like)))
     total = rows.count()
-    found = rows.order_by(Employee.full_name).limit(limit).all()
-    site_ids = {emp.site_id for emp, *_ in found if emp.site_id}
-    site_names = {
-        s.id: s.site_name for s in Site.query.filter(Site.id.in_(site_ids)).all()
-    } if site_ids else {}
     return [
         {
             'id': str(emp.id),
             'full_name': emp.full_name,
             'passport_id': emp.passport_id,
             'is_active': bool(emp.is_active),
-            'site_name': site_names.get(emp.site_id),
-            'month_count': months,
-            'card_count': cards,
+            'site_name': site_name,
+            'month_count': months or 0,
+            'card_count': int(cards or 0),
+            'file_count': int(files or 0),
             'last_month': month_key(last) if last else None,
         }
-        for emp, months, cards, last in found
+        for emp, site_name, months, cards, files, last
+        in rows.order_by(Employee.full_name, Employee.id).limit(limit).all()
     ], total
 
 
@@ -284,72 +322,105 @@ def _cards_with_files(business_id, *filters, scope=FULL):
 
 def site_month(business_id, site_id, month, current_user, scope=FULL):
     """A site's month folder: the reports (if the user may see them), the work
-    cards by employee and the files."""
+    cards and files by employee, and the site's own files."""
     site = _site_or_404(business_id, site_id, scope)
     rows = _cards_with_files(business_id, WorkCard.site_id == site.id, WorkCard.processing_month == month).all()
+    files = _files(business_id, scope).filter(DriveFile.site_id == site.id, DriveFile.processing_month == month)
+    files = _file_dicts(files, current_user, scope)
     employee_ids = {card.employee_id for card, _ in rows if card.employee_id}
+    employee_ids |= {uuid.UUID(f['employee_id']) for f in files if f['employee_id']}
     employees = {
         e.id: e for e in Employee.query.filter(Employee.id.in_(employee_ids)).all()
     } if employee_ids else {}
     groups = {}
-    for card, file in rows:
-        key = str(card.employee_id) if card.employee_id else 'unassigned'
-        employee = employees.get(card.employee_id)
-        group = groups.setdefault(key, {
-            'employee_id': str(card.employee_id) if card.employee_id else None,
+
+    def group_of(employee_id):
+        employee = employees.get(employee_id)
+        return groups.setdefault(employee_id, {
+            'employee_id': str(employee_id) if employee_id else None,
             'full_name': employee.full_name if employee else None,
             'passport_id': employee.passport_id if employee else None,
             'cards': [],
+            'files': [],
         })
-        group['cards'].append(_card_dict(card, file))
+
+    for card, file in rows:
+        group_of(card.employee_id)['cards'].append(_card_dict(card, file))
+    for item in files:
+        if item['employee_id']:
+            group_of(uuid.UUID(item['employee_id']))['files'].append(item)
     return {
         'site': {'id': str(site.id), 'name': site.site_name},
         'month': month_key(month),
         'reports': [{'type': t, 'title': REPORT_TITLES[t]} for t in REPORT_TYPES] if scope.reports else [],
         'employees': sorted(groups.values(), key=lambda g: (g['employee_id'] is None, g['full_name'] or '')),
-        'files': list_files(business_id, site.id, month, current_user, scope),
+        'files': [f for f in files if not f['employee_id']],
     }
 
 
 # --- employee folders ---------------------------------------------------------------
 
+def _site_names(site_ids):
+    ids = {sid for sid in site_ids if sid}
+    if not ids:
+        return {}
+    return dict(db.session.query(Site.id, Site.site_name).filter(Site.id.in_(ids)).all())
+
+
+def _employee_ref(employee, scope):
+    """The employee, and their current site when the user may file under it."""
+    return {
+        'id': str(employee.id),
+        'full_name': employee.full_name,
+        'passport_id': employee.passport_id,
+        'site_id': str(employee.site_id) if employee.site_id and scope.allows(employee.site_id) else None,
+    }
+
+
 def employee_months(business_id, employee_id, scope=FULL):
     employee = _employee_or_404(business_id, employee_id, scope)
-    rows = (
+    cards = (
         _visible_cards(business_id, scope)
         .with_entities(WorkCard.processing_month, WorkCard.site_id, func.count(WorkCard.id))
         .filter(WorkCard.employee_id == employee.id)
         .group_by(WorkCard.processing_month, WorkCard.site_id)
         .all()
     )
-    site_ids = {sid for _, sid, _ in rows if sid}
-    site_names = {s.id: s.site_name for s in Site.query.filter(Site.id.in_(site_ids)).all()} if site_ids else {}
+    files = (
+        _files(business_id, scope, employee.id)
+        .with_entities(DriveFile.processing_month, DriveFile.site_id, func.count(DriveFile.id))
+        .group_by(DriveFile.processing_month, DriveFile.site_id)
+        .all()
+    )
+    site_names = _site_names(sid for _, sid, _ in [*cards, *files])
     months = {}
-    for month, sid, count in rows:
-        entry = months.setdefault(month, {'cards': 0, 'sites': []})
-        entry['cards'] += count
-        if sid and site_names.get(sid) not in entry['sites']:
-            entry['sites'].append(site_names.get(sid))
+    for counted, rows in (('cards', cards), ('files', files)):
+        for month, sid, count in rows:
+            entry = months.setdefault(month, {'cards': 0, 'files': 0, 'sites': set()})
+            entry[counted] += count
+            if sid in site_names:
+                entry['sites'].add(site_names[sid])
     return {
-        'employee': {'id': str(employee.id), 'full_name': employee.full_name, 'passport_id': employee.passport_id},
+        'employee': _employee_ref(employee, scope),
         'months': [
-            {'month': month_key(month), 'cards': info['cards'], 'sites': sorted(s for s in info['sites'] if s)}
+            {'month': month_key(month), **info, 'sites': sorted(info['sites'])}
             for month, info in sorted(months.items(), reverse=True)
         ],
     }
 
 
-def employee_month(business_id, employee_id, month, scope=FULL):
+def employee_month(business_id, employee_id, month, current_user, scope=FULL):
     employee = _employee_or_404(business_id, employee_id, scope)
     rows = _cards_with_files(
         business_id, WorkCard.employee_id == employee.id, WorkCard.processing_month == month, scope=scope,
     ).all()
-    site_ids = {card.site_id for card, _ in rows if card.site_id}
-    site_names = {s.id: s.site_name for s in Site.query.filter(Site.id.in_(site_ids)).all()} if site_ids else {}
+    site_names = _site_names(card.site_id for card, _ in rows)
+    files = _files(business_id, scope, employee.id).filter(DriveFile.processing_month == month)
     return {
-        'employee': {'id': str(employee.id), 'full_name': employee.full_name, 'passport_id': employee.passport_id},
+        'employee': _employee_ref(employee, scope),
         'month': month_key(month),
         'cards': [_card_dict(card, file, site_names) for card, file in rows],
+        'files': _file_dicts(files, current_user, scope),
     }
 
 
@@ -399,33 +470,48 @@ def build_report(business_id, site_id, month, report_type, scope=FULL):
     return output.getvalue(), f"{REPORT_TITLES[report_type]} - {site.site_name} - {month_key(month)}.xlsx"
 
 
-# --- files in a site's month folder ------------------------------------------------
+# --- added files ------------------------------------------------
 
-def _file_dict(item, names, current_user, scope=FULL):
-    return {
-        'id': str(item.id),
-        'file_name': item.file_name,
-        'content_type': item.content_type,
-        'size_bytes': item.size_bytes,
-        'uploaded_by': names.get(item.uploaded_by_user_id),
-        'can_delete': scope.can_edit and (item.uploaded_by_user_id == current_user.id or current_user.role == 'ADMIN'),
-        'created_at': _iso(item.created_at),
-    }
-
-
-def list_files(business_id, site_id, month, current_user, scope=FULL):
+def _file_dicts(query, current_user, scope=FULL):
+    """The files of ``query``, oldest first, without loading their content."""
     items = (
-        DriveFile.query
-        .options(load_only(
-            DriveFile.id, DriveFile.file_name, DriveFile.content_type, DriveFile.size_bytes,
-            DriveFile.uploaded_by_user_id, DriveFile.created_at,
+        query.options(load_only(
+            DriveFile.id, DriveFile.site_id, DriveFile.employee_id, DriveFile.kind, DriveFile.file_name,
+            DriveFile.content_type, DriveFile.size_bytes, DriveFile.uploaded_by_user_id, DriveFile.created_at,
         ))
-        .filter_by(business_id=business_id, site_id=site_id, processing_month=month)
         .order_by(DriveFile.created_at)
         .all()
     )
     names = _user_names([i.uploaded_by_user_id for i in items])
-    return [_file_dict(i, names, current_user, scope) for i in items]
+    site_names = _site_names(i.site_id for i in items)
+    return [
+        {
+            'id': str(item.id),
+            'file_name': item.file_name,
+            'content_type': item.content_type,
+            'size_bytes': item.size_bytes,
+            'kind': item.kind,
+            'site_id': str(item.site_id),
+            'site_name': site_names.get(item.site_id),
+            'employee_id': str(item.employee_id) if item.employee_id else None,
+            'uploaded_by': names.get(item.uploaded_by_user_id),
+            'can_delete': scope.can_edit and (
+                item.uploaded_by_user_id == current_user.id or current_user.role == 'ADMIN'
+            ),
+            'created_at': _iso(item.created_at),
+        }
+        for item in items
+    ]
+
+
+def list_files(business_id, site_id, month, current_user, scope=FULL):
+    """The site's own files of a month (those not tagged to an employee)."""
+    return _file_dicts(
+        _files(business_id, scope).filter(
+            DriveFile.site_id == site_id, DriveFile.processing_month == month, DriveFile.employee_id.is_(None),
+        ),
+        current_user, scope,
+    )
 
 
 def _require_edit(scope):
@@ -433,9 +519,29 @@ def _require_edit(scope):
         raise DriveError('הרשאת צפייה בלבד: אין אפשרות לשנות את התיקייה', 403)
 
 
-def add_file(business_id, site_id, month, user, file_name, content_type, data, scope=FULL):
+def add_employee_file(business_id, employee_id, month, user, site_id=None, scope=FULL, **upload):
+    """Add a file to an employee's month. It is filed under ``site_id``, or the
+    employee's current site when none is given."""
+    _require_edit(scope)
+    employee = _employee_or_404(business_id, employee_id, scope)
+    if site_id:
+        try:
+            site_id = uuid.UUID(str(site_id))
+        except ValueError as exc:
+            raise DriveError('Site not found', 404) from exc
+    else:
+        site_id = employee.site_id
+    if not site_id:
+        raise DriveError('יש לבחור אתר לקובץ')
+    return add_file(business_id, site_id, month, user, employee_id=employee.id, scope=scope, **upload)
+
+
+def add_file(business_id, site_id, month, user, file_name, content_type, data, kind=None, employee_id=None, scope=FULL):
     _require_edit(scope)
     site = _site_or_404(business_id, site_id, scope)
+    kind = kind or 'DOCUMENT'
+    if kind not in FILE_KINDS:
+        raise DriveError('סוג המסמך אינו מוכר')
     name = (file_name or '').strip().replace('/', '_').replace('\\', '_')
     if not name:
         raise DriveError('לקובץ אין שם')
@@ -447,8 +553,8 @@ def add_file(business_id, site_id, month, user, file_name, content_type, data, s
     if len(data) > FILE_MAX_BYTES:
         raise DriveError(f'הקובץ גדול מדי (עד {FILE_MAX_BYTES // (1024 * 1024)}MB)', 413)
     item = DriveFile(
-        business_id=business_id, site_id=site.id, processing_month=month, file_name=name,
-        content_type=content_type or 'application/octet-stream', size_bytes=len(data), data=data,
+        business_id=business_id, site_id=site.id, employee_id=employee_id, kind=kind,
+        processing_month=month, file_name=name, content_type=content_type or 'application/octet-stream', size_bytes=len(data), data=data,
         uploaded_by_user_id=user.id, created_at=utc_now(),
     )
     db.session.add(item)
@@ -505,8 +611,13 @@ def _card_entry_name(card, file, prefix):
     return f"{prefix}_{card.created_at.strftime('%Y-%m-%d')}_{str(card.id)[:8]}.{ext}"
 
 
+def _employee_folder(employee):
+    return _zip_label(f'{employee.full_name}_{employee.passport_id or ""}', str(employee.id))
+
+
 def site_month_zip(business_id, site_id, month, scope=FULL):
-    """<site>_<month>/reports/*.xlsx (when allowed), work_cards/<employee>/*, files/*."""
+    """<site>_<month>/reports/*.xlsx (when allowed), work_cards/<employee>/*,
+    files/* (the site's own) and files/<employee>/*."""
     site = _site_or_404(business_id, site_id, scope)
     root = f"{_zip_label(site.site_name, str(site.id))}_{month_key(month)}"
     out = _ZipWriter()
@@ -527,18 +638,23 @@ def site_month_zip(business_id, site_id, month, scope=FULL):
         .all()
     )
     for card, file in rows:
-        employee = card.employee
-        folder = (
-            _zip_label(f'{employee.full_name}_{employee.passport_id or ""}', str(employee.id)) if employee else 'unassigned'
-        )
+        folder = _employee_folder(card.employee) if card.employee else 'unassigned'
         out.add(f'{root}/work_cards/{folder}/{_card_entry_name(card, file, folder)}', file.image_bytes)
-    for item in DriveFile.query.filter_by(business_id=business_id, site_id=site.id, processing_month=month).all():
-        out.add(f'{root}/files/{item.file_name}', item.data)
+    items = (
+        db.session.query(DriveFile, Employee)
+        .outerjoin(Employee, Employee.id == DriveFile.employee_id)
+        .filter(DriveFile.business_id == business_id, DriveFile.site_id == site.id, DriveFile.processing_month == month)
+        .order_by(DriveFile.created_at)
+        .all()
+    )
+    for item, employee in items:
+        folder = f'files/{_employee_folder(employee)}' if employee else 'files'
+        out.add(f'{root}/{folder}/{item.file_name}', item.data)
     return out.close(), f"{root}.zip"
 
 
 def employee_month_zip(business_id, employee_id, month, scope=FULL):
-    """<employee>_<month>/<site>_<date>_<id>.<ext> for each of the month's cards."""
+    """<employee>_<month>/<site>_<date>_<id>.<ext> for each of the month's cards, and files/*."""
     employee = _employee_or_404(business_id, employee_id, scope)
     root = f"{_zip_label(employee.full_name, str(employee.id))}_{month_key(month)}"
     rows = (
@@ -552,10 +668,16 @@ def employee_month_zip(business_id, employee_id, month, scope=FULL):
         )
         .all()
     )
-    if not rows:
-        raise DriveError('אין כרטיסי עבודה בתיקייה', 404)
+    items = (
+        _files(business_id, scope, employee.id).filter(DriveFile.processing_month == month)
+        .order_by(DriveFile.created_at).all()
+    )
+    if not rows and not items:
+        raise DriveError('התיקייה ריקה', 404)
     out = _ZipWriter()
     for card, file in rows:
         prefix = _zip_label(card.site.site_name, 'site') if card.site else 'no_site'
         out.add(f'{root}/{_card_entry_name(card, file, prefix)}', file.image_bytes)
+    for item in items:
+        out.add(f'{root}/files/{item.file_name}', item.data)
     return out.close(), f"{root}.zip"

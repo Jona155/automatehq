@@ -1,14 +1,14 @@
 """Drive API: the organization's drive for payroll material.
 
 Browse by site (site › months › reports, work cards, files) or by employee
-(employee › months › work cards). Everything is live.
+(employee › months › work cards, files). Everything but the added files is live.
 
 Who sees what:
   * ADMIN, ACCOUNTANT — every site, with the Summary/Salary reports. The
     ``ACCOUNTANT`` role can reach this blueprint and ``/api/auth`` only (see
     ``auth_utils.token_required``).
   * FIELD_MANAGER — only their own sites (``Site.field_manager_id``), and the
-    employees and cards of those sites; no reports.
+    employees, cards and files of those sites; no reports.
   * OPERATOR_MANAGER — every site, view only: browse and download reports,
     cards, files and ZIPs, but no uploads or deletes. Reports are theirs to
     read here because they are theirs to read on the reports screen too (see
@@ -116,16 +116,21 @@ def site_month_zip(site_id, month):
     return send_file(buffer, mimetype='application/zip', as_attachment=True, download_name=filename)
 
 
-@_route('/sites/<uuid:site_id>/months/<month>/files', methods=('POST',))
-def upload_file(site_id, month):
+def _uploaded():
+    """The file of an upload request, as ``drive.add_file`` takes it."""
     upload = request.files.get('file')
     if upload is None:
         raise drive.DriveError('לא נבחר קובץ')
+    return {
+        'file_name': upload.filename, 'content_type': upload.mimetype, 'data': upload.read(),
+        'kind': request.form.get('kind'),
+    }
+
+
+@_route('/sites/<uuid:site_id>/months/<month>/files', methods=('POST',))
+def upload_file(site_id, month):
     parsed = drive.parse_month(month)
-    drive.add_file(
-        g.business_id, site_id, parsed, g.current_user,
-        file_name=upload.filename, content_type=upload.mimetype, data=upload.read(), scope=_scope(),
-    )
+    drive.add_file(g.business_id, site_id, parsed, g.current_user, scope=_scope(), **_uploaded())
     return api_response(
         status_code=201, message='הקובץ נוסף לתיקייה',
         data=drive.list_files(g.business_id, site_id, parsed, g.current_user, _scope()),
@@ -139,7 +144,22 @@ def employee_months(employee_id):
 
 @_route('/employees/<uuid:employee_id>/months/<month>')
 def employee_month(employee_id, month):
-    return api_response(data=drive.employee_month(g.business_id, employee_id, drive.parse_month(month), _scope()))
+    return api_response(data=drive.employee_month(
+        g.business_id, employee_id, drive.parse_month(month), g.current_user, _scope(),
+    ))
+
+
+@_route('/employees/<uuid:employee_id>/months/<month>/files', methods=('POST',))
+def upload_employee_file(employee_id, month):
+    parsed = drive.parse_month(month)
+    drive.add_employee_file(
+        g.business_id, employee_id, parsed, g.current_user,
+        site_id=request.form.get('site_id'), scope=_scope(), **_uploaded(),
+    )
+    return api_response(
+        status_code=201, message='הקובץ נוסף לתיקייה',
+        data=drive.employee_month(g.business_id, employee_id, parsed, g.current_user, _scope())['files'],
+    )
 
 
 @_route('/employees/<uuid:employee_id>/months/<month>/zip')

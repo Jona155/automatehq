@@ -33,6 +33,7 @@ export interface DriveEmployee {
   site_name: string | null;
   month_count: number;
   card_count: number;
+  file_count: number;
   last_month: string | null;
 }
 
@@ -53,10 +54,19 @@ export interface DriveEmployeeGroup {
   full_name: string | null;
   passport_id: string | null;
   cards: DriveCard[];
+  /** Files tagged to this employee at this site. */
+  files: DriveFile[];
 }
+
+/** WORK_CARD is a card kept for reference: its hours are never read or counted. */
+export type DriveFileKind = 'DOCUMENT' | 'WORK_CARD';
 
 export interface DriveFile {
   id: string;
+  kind: DriveFileKind;
+  site_id: string;
+  site_name: string | null;
+  employee_id: string | null;
   file_name: string;
   content_type: string;
   size_bytes: number;
@@ -75,24 +85,28 @@ export interface DriveSiteMonth {
   month: string;
   reports: { type: ReportType; title: string }[];
   employees: DriveEmployeeGroup[];
+  /** The site's own files; an employee's are in their group. */
   files: DriveFile[];
 }
 
 export interface DriveEmployeeRef {
   id: string;
+  /** Current site, when the user may file under it. */
+  site_id: string | null;
   full_name: string;
   passport_id: string | null;
 }
 
 export interface DriveEmployeeMonths {
   employee: DriveEmployeeRef;
-  months: { month: string; cards: number; sites: string[] }[];
+  months: { month: string; cards: number; files: number; sites: string[] }[];
 }
 
 export interface DriveEmployeeMonth {
   employee: DriveEmployeeRef;
   month: string;
   cards: DriveCard[];
+  files: DriveFile[];
 }
 
 const LONG = { timeout: 120000 };
@@ -148,15 +162,18 @@ export async function getCardFile(cardId: string): Promise<Blob> {
   return response.data as Blob;
 }
 
-export async function uploadSiteFile(siteId: string, month: string, file: File): Promise<DriveFile[]> {
+async function upload(url: string, file: File, fields: Record<string, string>): Promise<void> {
   const form = new FormData();
   form.append('file', file);
-  const response = await client.post<Envelope<DriveFile[]>>(`/drive/sites/${siteId}/months/${month}/files`, form, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-    timeout: 180000,
-  });
-  return response.data.data;
+  Object.entries(fields).forEach(([key, value]) => form.append(key, value));
+  await client.post(url, form, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 180000 });
 }
+
+export const uploadSiteFile = (siteId: string, month: string, file: File, kind: DriveFileKind) =>
+  upload(`/drive/sites/${siteId}/months/${month}/files`, file, { kind });
+
+export const uploadEmployeeFile = (employeeId: string, month: string, siteId: string, file: File, kind: DriveFileKind) =>
+  upload(`/drive/employees/${employeeId}/months/${month}/files`, file, { kind, site_id: siteId });
 
 export async function downloadDriveFile(fileId: string): Promise<Blob> {
   const response = await client.get(`/drive/files/${fileId}/download`, { responseType: 'blob', ...LONG });
