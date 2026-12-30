@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import MonthPicker from '../components/MonthPicker';
 import FolderFiles from '../components/drive/FolderFiles';
 import {
   CardLightbox,
@@ -59,7 +60,10 @@ function useLoad<T>(key: string | null, load: () => Promise<T>) {
   return {
     data: fresh ? state.data : null,
     error: fresh ? state.error : null,
-    setData: (data: T) => setState({ key, data, error: null }),
+    /** Changes the loaded data in place; ignored once something else was loaded (e.g. an upload that ends after the user moved on). */
+    update: (change: (data: T) => T) => setState((prev) => (
+      prev.key === key && prev.data !== null ? { ...prev, data: change(prev.data) } : prev
+    )),
   };
 }
 
@@ -119,7 +123,11 @@ function SitesRoot({ search, onOpen }: { search: string; onOpen: (site: DriveSit
           muted={site.month_count === 0}
           subtitle={site.month_count === 0
             ? 'אין עדיין חומרים'
-            : `${plural(site.month_count, 'חודש אחד', 'חודשים')} · ${site.card_count} כרטיסים`}
+            : [
+              plural(site.month_count, 'חודש אחד', 'חודשים'),
+              site.card_count ? plural(site.card_count, 'כרטיס אחד', 'כרטיסים') : null,
+              site.file_count ? plural(site.file_count, 'קובץ אחד', 'קבצים') : null,
+            ].filter(Boolean).join(' · ')}
           badge={!site.is_active ? <span className="text-[10px] rounded bg-slate-100 dark:bg-slate-700 px-1.5 py-0.5 text-slate-500">לא פעיל</span> : undefined}
           onOpen={() => onOpen(site)}
         />
@@ -171,8 +179,67 @@ function EmployeesRoot({ search, onOpen }: { search: string; onOpen: (employee: 
 
 // --- by site ----------------------------------------------------------------------------
 
-function SiteMonths({ data, onOpen }: { data: DriveSiteMonths; onOpen: (month: string) => void }) {
-  if (data.months.length === 0) return <EmptyState icon="folder_off" text="עדיין לא הועלו חומרים לאתר" />;
+const currentMonth = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+};
+
+/** The site's month list after its files in ``month`` changed: like the server, a month is listed only while it holds something. */
+function withMonthFiles(data: DriveSiteMonths, month: string, files: number): DriveSiteMonths {
+  const entry = data.months.find((m) => m.month === month) ?? { month, cards: 0, employees: 0, files: 0 };
+  const months = data.months.filter((m) => m.month !== month);
+  if (entry.cards || files) months.push({ ...entry, files });
+  return { ...data, months: months.sort((a, b) => b.month.localeCompare(a.month)) };
+}
+
+/** Opens any month's folder, including one that holds nothing yet; it is kept once a file is added to it. */
+function AddMonth({ onOpen }: { onOpen: (month: string) => void }) {
+  const [choosing, setChoosing] = useState(false);
+  const [month, setMonth] = useState(currentMonth);
+  if (!choosing) {
+    return (
+      <button
+        type="button"
+        data-testid="drive-add-month"
+        onClick={() => setChoosing(true)}
+        className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-primary text-white text-sm font-semibold whitespace-nowrap"
+      >
+        <span className="material-symbols-outlined text-[18px]">create_new_folder</span>
+        הוספת חודש
+      </button>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <MonthPicker value={month} onChange={setMonth} />
+      <button
+        type="button"
+        data-testid="drive-open-month"
+        onClick={() => onOpen(month)}
+        className="h-9 px-3 rounded-lg bg-primary text-white text-sm font-semibold whitespace-nowrap"
+      >
+        פתיחת התיקייה
+      </button>
+      <button
+        type="button"
+        onClick={() => setChoosing(false)}
+        className="h-9 px-3 rounded-lg text-sm font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+      >
+        ביטול
+      </button>
+    </div>
+  );
+}
+
+function SiteMonths({ data, onOpen, readOnly }: { data: DriveSiteMonths; onOpen: (month: string) => void; readOnly: boolean }) {
+  if (data.months.length === 0) {
+    return (
+      <EmptyState
+        icon="folder_off"
+        text={readOnly ? 'עדיין לא הועלו חומרים לאתר' : 'עדיין לא הועלו חומרים לאתר. לחצו על "הוספת חודש" כדי לפתוח תיקייה ולהוסיף קבצים.'}
+      />
+    );
+  }
   return (
     <Grid>
       {data.months.map((m) => (
@@ -183,7 +250,7 @@ function SiteMonths({ data, onOpen }: { data: DriveSiteMonths; onOpen: (month: s
           subtitle={[
             m.cards ? `${m.cards} כרטיסים` : null,
             m.employees ? `${m.employees} עובדים` : null,
-            m.files ? `${m.files} קבצים` : null,
+            m.files ? plural(m.files, 'קובץ אחד', 'קבצים') : null,
           ].filter(Boolean).join(' · ')}
           onOpen={() => onOpen(m.month)}
         />
@@ -344,7 +411,9 @@ export default function DrivePage() {
 
   // --- folder actions ---
   let actions: ReactNode = null;
-  if (siteId && month && !folderEmployee && siteMonth.data) {
+  if (siteId && !month && siteMonths.data && canEdit) {
+    actions = <AddMonth key={siteId} onOpen={(m) => go({ month: m })} />;
+  } else if (siteId && month && !folderEmployee && siteMonth.data) {
     const name = siteMonth.data.site.name;
     actions = (
       <DownloadButton
@@ -385,13 +454,16 @@ export default function DrivePage() {
       ? <SitesRoot search={search} onOpen={(site) => go({ site: site.id, q: null })} />
       : <EmployeesRoot search={search} onOpen={(employee) => go({ employee: employee.id, q: null })} />;
   } else if (siteId && !month) {
-    body = siteMonths.data ? <SiteMonths data={siteMonths.data} onOpen={(m) => go({ month: m })} /> : failed(siteMonths.error);
+    body = siteMonths.data ? <SiteMonths data={siteMonths.data} onOpen={(m) => go({ month: m })} readOnly={!canEdit} /> : failed(siteMonths.error);
   } else if (siteId && month && !folderEmployee) {
     body = siteMonth.data
       ? (
         <SiteMonthFolder
           data={siteMonth.data}
-          onFiles={(files) => siteMonth.setData({ ...siteMonth.data!, files })}
+          onFiles={(files) => {
+            siteMonth.update((data) => ({ ...data, files }));
+            siteMonths.update((data) => withMonthFiles(data, month, files.length));
+          }}
           onOpenEmployee={(key) => go({ emp: key })}
           onNotice={showToast}
           readOnly={!canEdit}
