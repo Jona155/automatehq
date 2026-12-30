@@ -338,6 +338,22 @@ class DriveTests(unittest.TestCase):
         )
         self.assertEqual(DriveFile.query.filter_by(business_id=self.business_id).count(), 1)
 
+    def test_a_file_opens_a_month_that_had_nothing(self):
+        # No work card is needed: any month of an active site can be opened, and
+        # it is listed for as long as it holds a file.
+        folder = self._data(f'/sites/{self.empty_site.id}/months/2026-05')
+        self.assertEqual((folder['employees'], folder['files']), ([], []))
+        self.assertEqual(self._data(f'/sites/{self.empty_site.id}/months')['months'], [])
+        uploaded = self._upload('admin', site=self.empty_site, month='2026-05')
+        self.assertEqual(uploaded.status_code, 201)
+        self.assertEqual(
+            self._data(f'/sites/{self.empty_site.id}/months')['months'],
+            [{'month': '2026-05', 'cards': 0, 'employees': 0, 'files': 1}],
+        )
+        file_id = uploaded.get_json()['data'][0]['id']
+        self.client.delete(f'/api/drive/files/{file_id}', headers=self.headers['admin'])
+        self.assertEqual(self._data(f'/sites/{self.empty_site.id}/months')['months'], [])
+
     def test_file_checks(self):
         self.assertEqual(self._upload(name='run.exe').status_code, 400)
         self.assertEqual(self._upload(data=b'').status_code, 400)
