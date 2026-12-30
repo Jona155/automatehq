@@ -123,7 +123,11 @@ function SitesRoot({ search, onOpen }: { search: string; onOpen: (site: DriveSit
           muted={site.month_count === 0}
           subtitle={site.month_count === 0
             ? 'אין עדיין חומרים'
-            : `${plural(site.month_count, 'חודש אחד', 'חודשים')} · ${site.card_count} כרטיסים`}
+            : [
+              plural(site.month_count, 'חודש אחד', 'חודשים'),
+              site.card_count ? plural(site.card_count, 'כרטיס אחד', 'כרטיסים') : null,
+              site.file_count ? plural(site.file_count, 'קובץ אחד', 'קבצים') : null,
+            ].filter(Boolean).join(' · ')}
           badge={!site.is_active ? <span className="text-[10px] rounded bg-slate-100 dark:bg-slate-700 px-1.5 py-0.5 text-slate-500">לא פעיל</span> : undefined}
           onOpen={() => onOpen(site)}
         />
@@ -246,7 +250,7 @@ function SiteMonths({ data, onOpen, readOnly }: { data: DriveSiteMonths; onOpen:
           subtitle={[
             m.cards ? `${m.cards} כרטיסים` : null,
             m.employees ? `${m.employees} עובדים` : null,
-            m.files ? `${m.files} קבצים` : null,
+            m.files ? plural(m.files, 'קובץ אחד', 'קבצים') : null,
           ].filter(Boolean).join(' · ')}
           onOpen={() => onOpen(m.month)}
         />
