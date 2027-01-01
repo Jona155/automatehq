@@ -4,7 +4,8 @@ One feed for everyone we messaged (``GET /api/messages?scope=direct``), read
 in arrival order with a stored cursor. Each entry is matched to the question
 it answers by the chat it came from, interpreted (``interpreter``), and then:
 
-- recorded as that day's hours and echoed back to the employee, or
+- recorded as that day's hours and echoed back to the employee (once: a reply
+  that says again what is already recorded gets no answer), or
 - answered with one follow-up question, or
 - left for an admin (``NEEDS_REVIEW``) when it is still unclear.
 
@@ -68,6 +69,9 @@ AFTER_APPROVAL = 'AFTER_APPROVAL'
 REMOVED = 'REMOVED'
 REACTION = 'REACTION'
 NOTED = 'NOTED'
+# Read as exactly what is already recorded (people often confirm the echo): nothing
+# changes and nothing is sent, so a confirmation does not start another round.
+UNCHANGED = 'UNCHANGED'
 
 _model_failures: Dict[str, int] = {}
 
@@ -180,6 +184,14 @@ def _write_report(prompt: CheckinPrompt, report: Optional[CheckinDayReport], mes
     return report
 
 
+def _same_as_recorded(report: Optional[CheckinDayReport], outcome: Outcome) -> bool:
+    if report is None or report.state != REPORT_CONFIRMED:
+        return False
+    if outcome.kind == tp.WORKED:
+        return report.day_status is None and (report.from_time, report.to_time) == (outcome.start, outcome.end)
+    return report.day_status == outcome.kind
+
+
 def _reset_streak(employee_id) -> None:
     state = CheckinEmployeeState.query.filter_by(employee_id=employee_id).first()
     if state is not None and state.unanswered_streak:
@@ -288,6 +300,10 @@ def _read_text(client, prompt: CheckinPrompt, message: CheckinMessage, text: str
         return _ask_again(client, prompt, report, message,
                           texts.clarify_text(_language(prompt), prompt.work_date, outcome.options))
 
+    if _same_as_recorded(report, outcome):
+        message.outcome = UNCHANGED
+        db.session.commit()
+        return UNCHANGED
     _write_report(prompt, report, message, outcome, REPORT_CONFIRMED)
     message.outcome = RECORDED
     db.session.commit()

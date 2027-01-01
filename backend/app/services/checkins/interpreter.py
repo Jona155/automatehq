@@ -40,7 +40,8 @@ STATUSES = (tp.SICK, tp.VACATION, NOT_WORKED)
 class ModelReading(BaseModel):
     intent: Literal['WORKED', 'SICK', 'VACATION', 'NOT_WORKED', 'UNCLEAR', 'OTHER'] = Field(
         description="WORKED: gives a start and a finish time. SICK / VACATION / NOT_WORKED: says they did not "
-                    "work that day and why. UNCLEAR: about their hours but a start or finish time cannot be "
+                    "work that day and why (VACATION only for leave they took themselves; a day without work "
+                    "they did not choose is NOT_WORKED). UNCLEAR: about their hours but a start or finish time cannot be "
                     "determined, or it disputes what was recorded without giving times. OTHER: not about hours "
                     "(thanks, ok, a greeting, a question).")
     start: Optional[str] = Field(default=None, description="Start time in 24-hour HH:MM, only for WORKED.")
@@ -77,7 +78,7 @@ class Outcome:
 SYSTEM_PROMPT = """You read WhatsApp replies from employees who were asked what time they started and \
 finished work on a given day. Employees write informally, often in simple or broken English or in Sinhala \
 (also typed in Latin letters: "ow"/"ou" is yes, "na"/"naha"/"nehe" is no, "asaneepai"/"leda" is sick, \
-"wada" is work, "nivadu" is leave), sometimes in another language. Work out what they mean.
+"wada" is work, "nivadu" is leave or a day off), sometimes in another language. Work out what they mean.
 
 Rules:
 - Give times in 24-hour HH:MM. When am/pm is not written, decide it from the evidence: a shift that had already \
@@ -87,10 +88,14 @@ it with the time of the reply); a shift usually lasts between 1 and 16 hours, bu
 own recent days show their usual pattern. A shift may run past midnight.
 - Never invent a time. If only one time is given, or a duration without a start ("worked 8 hours"), the \
 intent is UNCLEAR.
+- VACATION only when the employee took leave themselves: they asked for it, used vacation days, or went on \
+leave. A day without work that they did not choose is NOT_WORKED: the site or the company does not work that \
+day (Fridays, a holiday), "no work today", "they gave us the day off", "stayed home, there was no work". When \
+it is not clear which of the two it is, choose NOT_WORKED.
 - A break mentioned in the reply does not change the start or finish time.
-- Two separate work periods in one day ("7 to 12 then 4 to 8") cannot be recorded as one start and \\
+- Two separate work periods in one day ("7 to 12 then 4 to 8") cannot be recorded as one start and \
 finish: the intent is UNCLEAR.
-- When the bare numbers fit both a day and a night reading, the employee's recent days decide: someone \\
+- When the bare numbers fit both a day and a night reading, the employee's recent days decide: someone \
 who has been working nights (for example 19:00-07:00) means the night reading.
 - If the evidence leaves two readings equally likely, lower your confidence below 0.6.
 - A reply that corrects an earlier answer or the recorded times replaces them: read the corrected times.

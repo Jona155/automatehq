@@ -59,6 +59,7 @@ const input =
 
 const OUTCOMES: Record<string, { label: string; tone: string }> = {
   RECORDED: { label: 'נרשם', tone: 'bg-emerald-100 text-emerald-800' },
+  UNCHANGED: { label: 'אישר את מה שנרשם', tone: 'bg-emerald-50 text-emerald-700' },
   ASKED_AGAIN: { label: 'נשאל שוב', tone: 'bg-amber-100 text-amber-800' },
   NEEDS_REVIEW: { label: 'דורש בדיקה', tone: 'bg-red-100 text-red-800' },
   NOT_ABOUT_HOURS: { label: 'לא על שעות', tone: 'bg-slate-100 text-slate-600' },
@@ -404,7 +405,7 @@ export default function CheckinSettingsPage() {
                               <div dir="auto">
                                 {reply.text ?? EVENT_LABELS[reply.event_type] ?? (reply.media_type ? `(${reply.media_type})` : '—')}
                               </div>
-                              {reply.why && reply.outcome !== 'RECORDED' && (
+                              {reply.why && reply.outcome !== 'RECORDED' && reply.outcome !== 'UNCHANGED' && (
                                 <div dir="auto" className="mt-0.5 text-xs text-slate-500">{reply.why}</div>
                               )}
                             </td>
