@@ -38,6 +38,7 @@ from ..services.sites.report_export import (  # noqa: F401 - re-exported for cal
     OTHER_SITE_FILL,
     OTHER_SITE_LABEL,
     OTHER_SITE_NAMED_PREFIX,
+    STATUS_BY_DAY_LABEL,
     STATUS_DAY_LABELS,
     _add_tariff_summary,
     build_salary_workbook,

@@ -2924,7 +2924,7 @@ function WorkCardReviewTab({ siteId, selectedMonth, onMonthChange, monthStorageK
                                     <option value="SICK">מחלה</option>
                                     <option value="INTERNATIONAL_VISA">ויזה בינלאומית</option>
                                     <option value="HOLIDAY">חג</option>
-                                    <option value="WORK_ACCIDENT">תאונת עבודה</option>
+                                    <option value="WORK_ACCIDENT">תאונה</option>
                                   </select>
                                 </td>
                                 {sites.length > 1 && (

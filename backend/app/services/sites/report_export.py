@@ -28,7 +28,19 @@ STATUS_DAY_LABELS = {
     'SICK': 'מחלה',
     'INTERNATIONAL_VISA': 'ויזה בינלאומית',
     'HOLIDAY': 'חג',
-    'WORK_ACCIDENT': 'תאונת עבודה',
+    'WORK_ACCIDENT': 'תאונה',
+}
+
+# Wordings we no longer write but still read. A sheet exported before a label was
+# renamed - or typed from memory - must keep mapping to the same status.
+LEGACY_STATUS_DAY_LABELS = {
+    'תאונת עבודה': 'WORK_ACCIDENT',
+}
+
+# Every text that maps to a status on input: the current labels and the legacy ones.
+STATUS_BY_DAY_LABEL = {
+    **{label: code for code, label in STATUS_DAY_LABELS.items()},
+    **LEGACY_STATUS_DAY_LABELS,
 }
 
 # Israeli labor law requires special notice for workdays exceeding 12 hours.

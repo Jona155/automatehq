@@ -36,6 +36,7 @@ from ...utils import utc_now
 from .report_export import (
     OTHER_SITE_LABEL,
     OTHER_SITE_NAMED_PREFIX,
+    STATUS_BY_DAY_LABEL,
     STATUS_DAY_LABELS,
     load_hours_matrix_for_sites,
     load_salary_matrix_for_sites,
@@ -51,7 +52,7 @@ OTHER_SITE_DAY_MESSAGE = 'יום זה רשום לעובד באתר אחר. כד�
 NOTE_WITHOUT_CARD_MESSAGE = 'לעובד אין כרטיס עבודה בחודש זה. יש למלא קודם שעות או סטטוס, ואז ניתן להוסיף הערה.'
 STALE_VALUE_MESSAGE = 'הערך בתא השתנה במקום אחר במערכת מאז שהדוח נפתח. יש לרענן את הדוח ולנסות שוב.'
 SATURDAY_LABEL = 'שבת'
-_STATUS_BY_LABEL = {label: code for code, label in STATUS_DAY_LABELS.items()}
+_STATUS_BY_LABEL = dict(STATUS_BY_DAY_LABEL)  # current labels plus the ones used before a rename
 
 # How each report is loaded everywhere it is produced. The preview must use the
 # same options as the downloads or it would show different employees.

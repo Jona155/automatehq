@@ -33,7 +33,7 @@ const STATES: Record<LiveCellState, { label: string; hint: string; cell: string;
 const LEGEND: LiveCellState[] = ['SELF', 'MATCH', 'DIFFERENT', 'REPORT_ONLY', 'NO_ANSWER', 'WAITING', 'NEEDS_REVIEW', 'APPROVED'];
 
 const STATUS_SHORT: Record<string, string> = {
-  SICK: 'מח׳', VACATION: 'חופ׳', NOT_WORKED: 'ל״ע', HOLIDAY: 'חג', INTERNATIONAL_VISA: 'ויזה', WORK_ACCIDENT: 'ת״ע',
+  SICK: 'מח׳', VACATION: 'חופ׳', NOT_WORKED: 'ל״ע', HOLIDAY: 'חג', INTERNATIONAL_VISA: 'ויזה', WORK_ACCIDENT: 'תאונה',
 };
 
 const ALERTS: Record<LiveAlert['kind'], (alert: LiveAlert) => string> = {

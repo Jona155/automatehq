@@ -16,7 +16,7 @@ from ..repositories.employee_repository import EmployeeRepository
 from ..repositories.site_repository import SiteRepository
 from ..repositories.work_card_day_entry_repository import WorkCardDayEntryRepository
 from ..repositories.work_card_repository import WorkCardRepository
-from .sites import STATUS_DAY_LABELS, _safe_sheet_name
+from .sites import STATUS_BY_DAY_LABEL, STATUS_DAY_LABELS, _safe_sheet_name
 from .utils import api_response
 
 logger = logging.getLogger(__name__)
@@ -28,7 +28,8 @@ _employee_repo = EmployeeRepository()
 _work_card_repo = WorkCardRepository()
 _day_entry_repo = WorkCardDayEntryRepository()
 
-LABEL_TO_STATUS: Dict[str, str] = {v: k for k, v in STATUS_DAY_LABELS.items()}
+# Includes the labels used before a rename, so a sheet exported back then still imports.
+LABEL_TO_STATUS: Dict[str, str] = dict(STATUS_BY_DAY_LABEL)
 _SATURDAY_LABEL = 'שבת'
 _TARIFF_LABEL = 'מחיר לשעה'  # side-column label the export writes next to the per-hour tariff
 _ALLOWED_STRINGS = set(LABEL_TO_STATUS.keys()) | {_SATURDAY_LABEL}
