@@ -40,9 +40,12 @@ class WhatsAppGroupConfigRepository(BaseRepository[WhatsAppGroupConfig]):
             raise e
 
     def update_cursor(self, config_id: UUID, last_seen: datetime) -> None:
+        """Move the polling cursor forward; an older timestamp is ignored."""
         try:
             config = self.get_by_id(config_id)
             if not config:
+                return
+            if config.last_seen_timestamp is not None and last_seen <= config.last_seen_timestamp:
                 return
             config.last_seen_timestamp = last_seen
             config.updated_at = utc_now()

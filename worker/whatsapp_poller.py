@@ -9,7 +9,8 @@ Environment variables:
     WA_LISTENER_URL               — required; polling is disabled if missing
     WA_LISTENER_API_KEY           — defaults to local-test-key-change-me
     WA_LISTENER_POLL_SECONDS      — default 10
-    WA_LISTENER_FETCH_LIMIT       — default 50
+    WA_LISTENER_FETCH_LIMIT       — default 200
+    WA_LISTENER_LOOKBACK_SECONDS  — default 900; how far behind the cursor each poll re-reads
 """
 import base64
 import hashlib
@@ -18,7 +19,7 @@ import os
 import re
 import sys
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 # Add backend to path (same pattern as run.py)
@@ -40,7 +41,17 @@ from app.services.whatsapp_listener_client import (
 logger = logging.getLogger('whatsapp_poller')
 
 POLL_SECONDS = int(os.environ.get('WA_LISTENER_POLL_SECONDS', '10'))
-FETCH_LIMIT = int(os.environ.get('WA_LISTENER_FETCH_LIMIT', '50'))
+# The listener returns the NEWEST `limit` messages after `since`, so a window
+# holding more than this would drop its oldest ones. Keep it well above what a
+# lookback window can hold.
+FETCH_LIMIT = int(os.environ.get('WA_LISTENER_FETCH_LIMIT', '200'))
+# Each poll re-reads this far behind the cursor. The listener's `since` is
+# strictly-after with one-second timestamps, and an image reaches the listener
+# a few seconds after its timestamp (and not in order) — so a message stamped at
+# or before the cursor can still show up later. Asking only for "after the
+# cursor" lost those for good; re-reading a window and skipping what is already
+# recorded (by message id) picks them up.
+LOOKBACK_SECONDS = int(os.environ.get('WA_LISTENER_LOOKBACK_SECONDS', '900'))
 
 _DATA_URL_RE = re.compile(r'^data:(image/[a-zA-Z0-9+.-]+);base64,(.+)$')
 
@@ -74,6 +85,16 @@ def processing_month_for_upload(upload_date: date, cutoff_day: int) -> date:
             return date(first_of_current.year - 1, 12, 1)
         return date(first_of_current.year, first_of_current.month - 1, 1)
     return first_of_current
+
+
+def fetch_since(last_seen: Optional[datetime], lookback_seconds: int = LOOKBACK_SECONDS) -> Optional[str]:
+    """The `since` to poll with: the cursor moved back by the lookback window.
+
+    None (no cursor yet) stays None — the first poll of a newly linked group.
+    """
+    if last_seen is None:
+        return None
+    return (last_seen - timedelta(seconds=max(lookback_seconds, 0))).isoformat()
 
 
 def _parse_ts(ts: Optional[str]) -> Optional[datetime]:
@@ -160,7 +181,7 @@ def _process_config(client: WhatsAppListenerClient, config) -> None:
     config_repo = WhatsAppGroupConfigRepository()
     ingested_repo = WhatsAppIngestedMessageRepository()
 
-    since = config.last_seen_timestamp.isoformat() if config.last_seen_timestamp else None
+    since = fetch_since(config.last_seen_timestamp)
     try:
         messages = client.fetch_messages(chat_id=config.chat_id, since=since, limit=FETCH_LIMIT)
     except WhatsAppNotConnectedError as e:
@@ -170,8 +191,27 @@ def _process_config(client: WhatsAppListenerClient, config) -> None:
         logger.warning(f"[WhatsApp] fetch failed for {config.chat_id}: {e}")
         return
 
+    if len(messages) >= FETCH_LIMIT:
+        # The listener keeps the newest ones, so older unread messages in this
+        # window may have been cut off.
+        logger.warning(
+            f"[WhatsApp] fetch for {config.chat_id} hit the limit ({FETCH_LIMIT}); "
+            f"older messages in the window may be missing — raise WA_LISTENER_FETCH_LIMIT"
+        )
+
     # Sort chronologically so per-message cursor advance is safe on crash recovery.
     messages.sort(key=lambda m: m.get('timestamp') or '')
+
+    # The window overlaps what earlier polls already read, so the cursor only
+    # ever moves forward (and is written only when it does).
+    cursor = config.last_seen_timestamp
+
+    def advance_cursor(ts: datetime) -> None:
+        nonlocal cursor
+        if cursor is not None and ts <= cursor:
+            return
+        config_repo.update_cursor(config.id, ts)
+        cursor = ts
 
     ingested = 0
     skipped = 0
@@ -196,7 +236,7 @@ def _process_config(client: WhatsAppListenerClient, config) -> None:
         if ingested_repo.exists_by_message_id(message_id):
             logger.debug(f"[WhatsApp] already-seen message_id={message_id}")
             if ts:
-                config_repo.update_cursor(config.id, ts)
+                advance_cursor(ts)
             continue
 
         media_type = m.get('mediaType')
@@ -211,7 +251,7 @@ def _process_config(client: WhatsAppListenerClient, config) -> None:
                 logger.warning(f"[WhatsApp] failed to record skipped message {message_id}: {e}")
             skipped += 1
             if ts:
-                config_repo.update_cursor(config.id, ts)
+                advance_cursor(ts)
             continue
 
         media_data = m.get('mediaData')
@@ -227,7 +267,7 @@ def _process_config(client: WhatsAppListenerClient, config) -> None:
                 logger.warning(f"[WhatsApp] failed to record error for {message_id}: {e}")
             errors += 1
             if ts:
-                config_repo.update_cursor(config.id, ts)
+                advance_cursor(ts)
             continue
 
         image_bytes, mime_type = decoded
@@ -271,7 +311,7 @@ def _process_config(client: WhatsAppListenerClient, config) -> None:
                 logger.error(f"[WhatsApp] also failed to record error: {record_err}")
 
         if ts:
-            config_repo.update_cursor(config.id, ts)
+            advance_cursor(ts)
 
     if messages:
         logger.info(
