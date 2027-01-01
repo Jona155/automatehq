@@ -42,7 +42,7 @@ DEMO_SITE_PREFIX = 'הדגמה'
 # Generated card images are SVGs; nothing else in the app stores that type.
 CARD_IMAGE_TYPE = 'image/svg+xml'
 XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-STATUS_TEXT = {'SICK': 'מחלה', 'VACATION': 'חופשה', 'ABSENT': 'היעדרות', 'WORK_ACCIDENT': 'תאונת עבודה'}
+STATUS_TEXT = {'SICK': 'מחלה', 'VACATION': 'חופשה', 'ABSENT': 'היעדרות', 'WORK_ACCIDENT': 'תאונה'}
 
 
 def _xlsx(rows):
