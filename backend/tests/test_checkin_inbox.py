@@ -269,6 +269,30 @@ class InboxTests(unittest.TestCase):
         self.assertEqual(self.calls[2].recorded, '07:00-16:00')
         self.assertEqual(len(self.listener.sent), 2)
 
+    def test_confirming_what_was_recorded_gets_no_answer(self):
+        """What happened on the first evening: employees confirm the echo
+        ("8:00 to 16:00 (8 hours) correct"), and each confirmation was echoed again."""
+        first = self.reply('8 to 4')
+        self.reply('8:00 to 16:00 (8 hours) correct')
+        self.reply('8.00-16.00')
+        self.readings = [model('WORKED', '08:00', '16:00')] * 3
+        self.poll()
+        self.assertEqual(self.outcomes(), ['RECORDED', 'UNCHANGED', 'UNCHANGED'])
+        self.assertEqual(len(self.listener.sent), 1)
+        report = self.report()
+        self.assertEqual((report.from_time, report.to_time, report.state), (time(8), time(16), 'CONFIRMED'))
+        # The day still belongs to the answer that recorded it: deleting a repeat changes nothing.
+        self.assertEqual(report.source_message_id, CheckinMessage.query.filter_by(provider_message_id=first).one().id)
+        # A change is recorded and echoed as before, and so is a day off after hours.
+        self.reply('sorry, 8 to 5')
+        self.reply('no, I did not work today')
+        self.reply('no work today')
+        self.readings = [model('WORKED', '08:00', '17:00'), model('NOT_WORKED'), model('NOT_WORKED')]
+        self.poll()
+        self.assertEqual(self.outcomes()[3:], ['RECORDED', 'RECORDED', 'UNCHANGED'])
+        self.assertEqual(len(self.listener.sent), 3)
+        self.assertEqual((self.report().day_status, self.report().from_time), ('NOT_WORKED', None))
+
     def test_a_recorded_day_survives_messages_that_cannot_be_read(self):
         """What happened in the pilot: the day was recorded, and later chatter in
         the same chat (and the reading limit) flagged it and hid its hours."""

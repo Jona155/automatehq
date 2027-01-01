@@ -128,6 +128,8 @@ The reply, the date asked about, the time the reply was sent, the employee's las
 
 It returns a fixed structure (`ModelReading`): intent (`WORKED`, `SICK`, `VACATION`, `NOT_WORKED`, `UNCLEAR`, `OTHER`), start, end, confidence and a one-line reason.
 
+`VACATION` is leave the employee took themselves. A day without work they did not choose (the site does not work on Fridays, "they gave us the day off", "no work today") is `NOT_WORKED`, and so is a day off that could be either. On the first evening (1 Jan 2027) such days were recorded as vacation about half the time, which matters for pay.
+
 ### What code checks (`time_parser.py`, `interpreter.decide`)
 
 `time_parser` lists every 24-hour reading the written numbers allow. The model's times must be one of them, also with the finish written first ("finish 5 start 8").
@@ -144,6 +146,7 @@ Neither the time the reply was sent nor the length of the day rejects a reading.
 | Outcome | When | Employee gets |
 |---|---|---|
 | `RECORDED` | The model's reading passes the check | The recorded times, "reply to correct" |
+| `UNCHANGED` | Read as exactly what is already recorded (often a confirmation of the echo) | Nothing, so a confirmation does not start another round |
 | `ASKED_AGAIN` | Unclear, low confidence (under 0.75), no finish time, or two readings with no earlier days to go by | One follow-up question |
 | `NEEDS_REVIEW` | Still unclear after the follow-up | "Your manager will check this day", once |
 | `NOT_ABOUT_HOURS` | "ok thanks", small talk, instructions aimed at the model | Nothing; the text is not kept |
