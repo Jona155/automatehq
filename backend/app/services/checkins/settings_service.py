@@ -13,8 +13,19 @@ from ...models.checkins import (
 from ...models.sites import WITHOUT_SITE_NAME, Site
 
 
+MAX_SENDER_NAME_CHARS = 60
+
+
 class SettingsError(ValueError):
     """A setting value that cannot be saved; the message is shown to the admin."""
+
+
+def sender_name(settings: Optional[CheckinSettings], business) -> str:
+    """The name the messages introduce the account by: the one set for
+    check-ins (an account's own name may be in letters its employees cannot
+    read), else the account's name."""
+    chosen = (settings.sender_name or '').strip() if settings is not None else ''
+    return chosen or (business.name if business is not None else '')
 
 
 def get_settings(business_id) -> Optional[CheckinSettings]:
@@ -111,6 +122,14 @@ def update_settings(business_id, payload: Dict[str, Any], user_id) -> CheckinSet
         if payload['language'] not in LANGUAGES:
             raise SettingsError('שפה לא נתמכת')
         settings.language = payload['language']
+    if 'sender_name' in payload:
+        name = payload['sender_name']
+        if name is not None and not isinstance(name, str):
+            raise SettingsError('שם השולח: ערך לא תקין')
+        name = ' '.join((name or '').split())
+        if len(name) > MAX_SENDER_NAME_CHARS:
+            raise SettingsError(f'שם השולח: עד {MAX_SENDER_NAME_CHARS} תווים')
+        settings.sender_name = name or None
     if 'work_weekdays' in payload:
         settings.work_weekdays = _weekdays(payload['work_weekdays'])
     if 'missing_days_threshold' in payload:
@@ -152,6 +171,7 @@ def settings_json(settings: CheckinSettings) -> Dict[str, Any]:
         'dry_run': settings.dry_run,
         'ask_time': _hhmm(settings.ask_time),
         'language': settings.language,
+        'sender_name': settings.sender_name or '',
         'work_weekdays': list(settings.work_weekdays or []),
         'missing_days_threshold': settings.missing_days_threshold,
         'daily_hours_threshold': float(settings.daily_hours_threshold),

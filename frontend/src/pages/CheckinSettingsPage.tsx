@@ -494,7 +494,18 @@ export default function CheckinSettingsPage() {
                   ))}
                 </select>
               </Row>
-              {draft.language !== data.settings.language && (
+              <Row label="שם השולח בהודעות" hint="כך העסק מציג את עצמו לעובדים. ריק: שם העסק במערכת">
+                <input
+                  type="text"
+                  dir="auto"
+                  maxLength={60}
+                  className={`${input} w-44`}
+                  value={draft.sender_name}
+                  placeholder={data.account_name}
+                  onChange={(e) => set('sender_name', e.target.value)}
+                />
+              </Row>
+              {(draft.language !== data.settings.language || draft.sender_name !== data.settings.sender_name) && (
                 <p className="text-[12.5px] text-slate-500">הנוסח יתעדכן אחרי שמירה.</p>
               )}
               <ul className="mt-2 max-h-[360px] overflow-y-auto space-y-2.5">

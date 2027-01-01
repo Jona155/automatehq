@@ -145,7 +145,9 @@ def _settings_payload():
             'cap': settings.monthly_message_cap,
         },
         # The exact messages employees receive, in the saved language.
-        'message_preview': texts.preview(settings.language, business.name if business else '', today),
+        'message_preview': texts.preview(settings.language, cfg.sender_name(settings, business), today),
+        # What the messages call the account when no sender name is set.
+        'account_name': business.name if business else '',
         'not_reachable': [_decision_json(d) for d in decisions if d.action != scheduler.ASK],
         # What the page shows up front.
         'today': {

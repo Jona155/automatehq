@@ -117,7 +117,8 @@ def send_due(now: Optional[datetime] = None, client: Optional[WhatsAppListenerCl
             counts['skipped'] += 1
             continue
         business = db.session.get(Business, prompt.business_id)
-        text = texts.question_text(settings.language, employee.full_name, business.name, prompt.work_date)
+        text = texts.question_text(settings.language, employee.full_name, cfg.sender_name(settings, business),
+                                   prompt.work_date)
 
         prompt.status, prompt.sent_at, prompt.chat_id, prompt.last_error = PROMPT_SENT, now, chat_id, None
         db.session.commit()

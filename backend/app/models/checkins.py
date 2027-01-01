@@ -66,6 +66,8 @@ class CheckinSettings(db.Model):
     ask_time = db.Column(db.Time, nullable=False, default=time(18, 0), server_default='18:00')
     # The language of everything sent to employees.
     language = db.Column(db.Text, nullable=False, default=LANGUAGE_ENGLISH, server_default=LANGUAGE_ENGLISH)
+    # How the account names itself in the messages ("this is …"); empty = the account's own name.
+    sender_name = db.Column(db.Text, nullable=True)
     work_weekdays = db.Column(JSONB, nullable=False, default=lambda: list(DEFAULT_WORK_WEEKDAYS),
                               server_default='[6, 0, 1, 2, 3, 4]')
     missing_days_threshold = db.Column(db.SmallInteger, nullable=False, default=3, server_default='3')

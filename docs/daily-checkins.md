@@ -48,6 +48,7 @@ Two more switches:
 - **Pause per employee** (`checkin_employee_state.paused_at`): set by an admin, or automatically after 5 unanswered days.
 
 - **Language** (`checkin_settings.language`, English by default): the language of every message sent to employees. `en` or `si` (Sinhala). The settings page has the choice and shows the exact messages ("נוסח ההודעות"), so they can be forwarded to a native speaker.
+- **Sender name** (`checkin_settings.sender_name`, empty by default): how the account names itself in the daily question ("this is …"). Empty means the account's own name; set it when that name is in letters the employees cannot read.
 
 The "ללא אתר" site never takes check-ins.
 

@@ -24,6 +24,8 @@ export interface CheckinSettings {
   ask_time: string;
   /** The language of the messages employees receive. */
   language: CheckinLanguage;
+  /** How the account names itself in the messages; '' = the account's own name. */
+  sender_name: string;
   /** Python weekday numbers: Monday=0 … Sunday=6 */
   work_weekdays: number[];
   missing_days_threshold: number;
@@ -63,6 +65,8 @@ export interface CheckinSettingsPayload {
   usage: { month: string; messages: number; cap: number };
   /** The exact messages employees receive, in the saved language. */
   message_preview: { key: string; text: string }[];
+  /** The account's own name: what the messages use when sender_name is empty. */
+  account_name: string;
   not_reachable: CheckinEmployeeDecision[];
   /** Today (Israel time): employees of the sites that are on, and how many will be asked. */
   today: { date: string; working_day: boolean; employees: number; to_ask: number };

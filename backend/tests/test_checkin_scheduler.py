@@ -229,6 +229,26 @@ class CheckinFoundationTests(unittest.TestCase):
         self.assertIn('වැඩ පටන් ගත්තේ සහ අවසන් කළේ කීයටද', text)
         self.assertNotIn('What time', text)
 
+    def test_the_messages_name_the_account_by_its_sender_name(self):
+        self._turn_on(dry_run=False)
+        data = self._get('/settings').get_json()['data']
+        self.assertEqual((data['settings']['sender_name'], data['account_name']), ('', self.business.name))
+        self.assertIn(f'this is {self.business.name}.', data['message_preview'][0]['text'])
+        for bad in ({'sender_name': 'x' * 61}, {'sender_name': 5}):
+            self.assertEqual(self._put('/settings', bad).status_code, 400, bad)
+        data = self._put('/settings', {'sender_name': '  Golden   Build '}).get_json()['data']
+        self.assertEqual(data['settings']['sender_name'], 'Golden Build')
+        self.assertIn('this is Golden Build.', data['message_preview'][0]['text'])
+        self._plan(at(TUESDAY, 18, 1))
+        listener = self._Listener()
+        self._send(at(TUESDAY, 18, 2), listener)
+        self.assertIn('Hi Alice, this is Golden Build.', listener.sent[0][1])
+        self.assertNotIn(self.business.name, listener.sent[0][1])
+        # Emptied again: back to the account's own name.
+        data = self._put('/settings', {'sender_name': '   '}).get_json()['data']
+        self.assertEqual(data['settings']['sender_name'], '')
+        self.assertIn(self.business.name, data['message_preview'][0]['text'])
+
     def test_send_failures(self):
         self._turn_on(dry_run=False)
         self._plan(at(TUESDAY, 18, 1))
