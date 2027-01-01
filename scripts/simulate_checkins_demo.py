@@ -322,6 +322,21 @@ class Demo:
         d.check('21b. "Same as always", with 15 identical days behind it: recorded as the usual hours', s, emp, 23,
                 ['RECORDED'], '07:00-16:00')
 
+        # --- replies in Sinhala (the questions can be sent in Sinhala; the reading is the same) ---
+        for number, (name, text, when, outcome, expected) in enumerate((
+                ('Nimal', '7 සිට 4 දක්වා', at(23, 18, 10), 'RECORDED', '07:00-16:00'),
+                ('Kamal', 'උදේ 7.30 සිට හවස 5 දක්වා වැඩ කළා', at(23, 18, 20), 'RECORDED', '07:30-17:00'),
+                ('Sunil', '7:00 - 16:30', at(23, 18, 5), 'RECORDED', '07:00-16:30'),
+                ('Ruwan', 'අද වැඩ කළේ නැහැ', at(23, 18, 10), 'RECORDED', 'NOT_WORKED'),
+                ('Saman', 'මට අසනීපයි', at(23, 18, 10), 'RECORDED', 'SICK'),
+                ('Chamara', 'ada wada na', at(23, 18, 10), 'RECORDED', 'NOT_WORKED'),
+                ('Dinesh', 'mata asaneepai', at(23, 18, 10), 'RECORDED', 'SICK'),
+                ('Asanka', 'ස්තූතියි', at(23, 18, 10), 'NOT_ABOUT_HOURS', 'nothing recorded'))):
+            emp = d.employee(name)               # no earlier days: the first day of a rollout
+            d.question(emp, 23)
+            s = [d.say(emp, text, when)]
+            d.check(f'S{number + 1}. Sinhala: {text!r}', s, emp, 23, [outcome], expected)
+
         emp = d.employee('Tala', history=(7, 16))
         d.question(emp, 23)
         d.question(emp, 24, sent_at=datetime.now(TZ) - timedelta(minutes=10))

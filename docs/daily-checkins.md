@@ -47,6 +47,9 @@ Two more switches:
 - **Dry run** (`checkin_settings.dry_run`, on by default): questions are planned and listed, nothing is sent.
 - **Pause per employee** (`checkin_employee_state.paused_at`): set by an admin, or automatically after 5 unanswered days.
 
+- **Language** (`checkin_settings.language`, English by default): the language of every message sent to employees. `en` or `si` (Sinhala). The settings page has the choice and shows the exact messages ("נוסח ההודעות"), so they can be forwarded to a native speaker.
+- **Sender name** (`checkin_settings.sender_name`, empty by default): how the account names itself in the daily question ("this is …"). Empty means the account's own name; set it when that name is in letters the employees cannot read.
+
 The "ללא אתר" site never takes check-ins.
 
 ### Environment variables
@@ -174,11 +177,11 @@ A reading costs about 750 input and 50 output tokens on `gpt-4.1`. At 200 employ
 
 ## Data model
 
-All tables carry `business_id`. Models: `backend/app/models/checkins.py`. Migrations: `f2b3c4d5e6f7_add_checkins.py`, `g3c4d5e6f7a8_checkin_replies.py`.
+All tables carry `business_id`. Models: `backend/app/models/checkins.py`. Migrations: `f2b3c4d5e6f7_add_checkins.py`, `g3c4d5e6f7a8_checkin_replies.py`, `i6a7b8c9d0e1_checkin_language.py`.
 
 | Table | One row per | Notes |
 |---|---|---|
-| `checkin_settings` | account | mode, dry run, ask time, working weekdays, alert thresholds, monthly cap, channel |
+| `checkin_settings` | account | mode, dry run, ask time, language, working weekdays, alert thresholds, monthly cap, channel |
 | `checkin_site_settings` | site | enabled (`ask_time` is no longer read) |
 | `checkin_employee_state` | employee | paused, unanswered streak |
 | `checkin_prompts` | employee per date | status `PLANNED` / `SENT` / `ANSWERED` / `NO_REPLY` / `FAILED` / `SKIPPED`, `chat_id`, sent message id, `last_error`, `skip_reason` |
@@ -197,7 +200,8 @@ All tables carry `business_id`. Models: `backend/app/models/checkins.py`. Migrat
 | Settings and rollout | `backend/app/services/checkins/settings_service.py` |
 | Planning | `backend/app/services/checkins/scheduler.py` |
 | Sending, closing unanswered | `backend/app/services/checkins/sender.py` |
-| The reply feed, matching, outcomes, texts sent to employees | `backend/app/services/checkins/inbox.py` |
+| Every text sent to employees, per language | `backend/app/services/checkins/texts.py` |
+| The reply feed, matching, outcomes | `backend/app/services/checkins/inbox.py` |
 | The model call, its instructions, the decision | `backend/app/services/checkins/interpreter.py` |
 | Clock-time parsing and possible readings | `backend/app/services/checkins/time_parser.py` |
 | Live hours grid, cell states, alerts, manual edits | `backend/app/services/checkins/live_view.py` |
@@ -268,7 +272,7 @@ PYTHONPATH=. venv/bin/pytest backend/tests/test_checkin_time_parser.py \
   backend/tests/test_checkin_live_view.py
 ```
 
-The simulation runs 25 scenarios through the real reader and the real model, with a stand-in for the listener so nothing reaches WhatsApp:
+The simulation runs about 30 scenarios (English, Hebrew and Sinhala replies) through the real reader and the real model, with a stand-in for the listener so nothing reaches WhatsApp:
 
 ```
 venv/bin/python scripts/simulate_checkins_demo.py            # build and run
@@ -283,8 +287,8 @@ Run it after any change to `interpreter.py`, `time_parser.py` or `inbox.py`. Mod
 
 | To change | Look at |
 |---|---|
-| The question's wording | `sender.question_text` |
-| The confirmation, follow-up and other texts sent to employees | `inbox.echo_text`, `inbox.clarify_text`, and the constants beside them |
+| Any wording sent to employees | `texts.py` |
+| A new language | `models.checkins.LANGUAGES`, a text for every key in `texts.py` (`test_checkin_texts` fails on a gap), the list on the settings page. Ask for 24-hour times unless `time_parser` learns that language's am/pm. |
 | What the model is told | `interpreter.SYSTEM_PROMPT`, `interpreter.build_messages` |
 | When a reading is recorded or asked about | `interpreter.decide` |
 | Which readings the written times allow | `time_parser.resolve` |
@@ -302,6 +306,8 @@ Three things to keep when changing the reading:
 - Do not store what is not about hours.
 
 ## Not built yet
+
+- **Two questions a day, reminders and a sick-day question** (a customer request, postponed 2027-01-01). Built and tested on the branch `feat/checkins-morning-evening`, not merged.
 
 - **Approval into the reports.** The plan: an admin approves a cell, an employee or a site; days are written through `report_adjustments_service._DayWriter` with `source='SELF_REPORTED'`; a later card that disagrees is flagged for the admin, never applied silently (`checkin_card_conflicts`).
 - **Twilio channel.** The pilot runs on the WhatsApp listener.

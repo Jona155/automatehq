@@ -8,6 +8,7 @@ import {
   updateCheckinSettings,
   updateCheckinSite,
   type CheckinAction,
+  type CheckinLanguage,
   type CheckinMode,
   type CheckinSettings,
   type CheckinSettingsPayload,
@@ -34,6 +35,23 @@ const REASONS: Record<CheckinAction, string> = {
   PAUSED: 'מושהה (לא ענה כמה ימים, או הושהה ידנית)',
   NOT_WORKING: 'יום שאינו יום עבודה לעובד',
   CAP: 'תקרת ההודעות החודשית הושגה',
+};
+
+const LANGUAGES: { value: CheckinLanguage; label: string }[] = [
+  { value: 'en', label: 'אנגלית' },
+  { value: 'si', label: 'סינהלית' },
+];
+
+// message_preview keys, in the words of the admin.
+const PREVIEW_LABELS: Record<string, string> = {
+  question: 'השאלה היומית',
+  recorded: 'אישור שהשעות נרשמו',
+  recorded_sick: 'אישור יום מחלה',
+  choice: 'כשאפשר להבין את השעות בשתי דרכים',
+  unclear: 'כשהתשובה לא הובנה',
+  text_only: 'כשנשלחה הודעה קולית או תמונה',
+  too_long: 'כשההודעה ארוכה מדי',
+  handed_over: 'כשהיום עובר לבדיקת מנהל',
 };
 
 const input =
@@ -462,6 +480,44 @@ export default function CheckinSettingsPage() {
                 })}
               </div>
               <p className="mt-2 text-[12.5px] text-slate-500">חגים שסומנו בדוח ההיעדרויות מדולגים.</p>
+            </Card>
+
+            <Card title="נוסח ההודעות" sub="מה העובדים מקבלים, בשפה השמורה.">
+              <Row label="שפת ההודעות">
+                <select
+                  className={input}
+                  value={draft.language}
+                  onChange={(e) => set('language', e.target.value as CheckinLanguage)}
+                >
+                  {LANGUAGES.map((language) => (
+                    <option key={language.value} value={language.value}>{language.label}</option>
+                  ))}
+                </select>
+              </Row>
+              <Row label="שם השולח בהודעות" hint="כך העסק מציג את עצמו לעובדים. ריק: שם העסק במערכת">
+                <input
+                  type="text"
+                  dir="auto"
+                  maxLength={60}
+                  className={`${input} w-44`}
+                  value={draft.sender_name}
+                  placeholder={data.account_name}
+                  onChange={(e) => set('sender_name', e.target.value)}
+                />
+              </Row>
+              {(draft.language !== data.settings.language || draft.sender_name !== data.settings.sender_name) && (
+                <p className="text-[12.5px] text-slate-500">הנוסח יתעדכן אחרי שמירה.</p>
+              )}
+              <ul className="mt-2 max-h-[360px] overflow-y-auto space-y-2.5">
+                {data.message_preview.map((message) => (
+                  <li key={message.key}>
+                    <div className="text-[12.5px] font-medium text-slate-500">{PREVIEW_LABELS[message.key] ?? message.key}</div>
+                    <div dir="auto" className="mt-0.5 whitespace-pre-line rounded-lg bg-slate-50 px-3 py-2 text-[13px] leading-snug text-slate-800">
+                      {message.text}
+                    </div>
+                  </li>
+                ))}
+              </ul>
             </Card>
 
             <Card title="התראות ותקרה">

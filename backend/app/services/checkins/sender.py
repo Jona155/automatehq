@@ -38,7 +38,7 @@ from ..whatsapp_listener_client import (
     WhatsAppRateLimitedError,
     WhatsAppSendUncertainError,
 )
-from . import is_enabled, settings_service as cfg
+from . import is_enabled, settings_service as cfg, texts
 from .scheduler import LATEST_SEND_AFTER, local_now
 
 logger = logging.getLogger(__name__)
@@ -60,16 +60,6 @@ _retry_not_before: Optional[datetime] = None
 SKIP_LATE = 'LATE'
 SKIP_TURNED_OFF = 'TURNED_OFF'
 SKIP_NOT_REACHABLE = 'NOT_REACHABLE'
-
-
-def question_text(employee_name: str, business_name: str, work_date) -> str:
-    first_name = (employee_name or '').strip().split(' ')[0]
-    greeting = f'Hi {first_name},' if first_name else 'Hi,'
-    return (
-        f'{greeting} this is {business_name}.\n'
-        f'What time did you start and finish work today ({work_date.strftime("%a %d %b")})?\n'
-        'For example: 7:00 to 16:00. If you did not work today, just tell us.'
-    )
 
 
 def _skip(prompt: CheckinPrompt, reason: str) -> None:
@@ -127,7 +117,8 @@ def send_due(now: Optional[datetime] = None, client: Optional[WhatsAppListenerCl
             counts['skipped'] += 1
             continue
         business = db.session.get(Business, prompt.business_id)
-        text = question_text(employee.full_name, business.name, prompt.work_date)
+        text = texts.question_text(settings.language, employee.full_name, cfg.sender_name(settings, business),
+                                   prompt.work_date)
 
         prompt.status, prompt.sent_at, prompt.chat_id, prompt.last_error = PROMPT_SENT, now, chat_id, None
         db.session.commit()
