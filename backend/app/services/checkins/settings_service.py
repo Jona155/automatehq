@@ -7,7 +7,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from ...extensions import db
 from ...models.checkins import (
-    CHANNELS, MODE_ALL_SITES, MODE_OFF, MODE_SELECTED_SITES, MODES,
+    CHANNELS, LANGUAGES, MODE_ALL_SITES, MODE_OFF, MODE_SELECTED_SITES, MODES,
     CheckinSettings, CheckinSiteSettings,
 )
 from ...models.sites import WITHOUT_SITE_NAME, Site
@@ -107,6 +107,10 @@ def update_settings(business_id, payload: Dict[str, Any], user_id) -> CheckinSet
         settings.dry_run = payload['dry_run']
     if 'ask_time' in payload:
         settings.ask_time = parse_time(payload['ask_time'], 'שעת השאלה')
+    if 'language' in payload:
+        if payload['language'] not in LANGUAGES:
+            raise SettingsError('שפה לא נתמכת')
+        settings.language = payload['language']
     if 'work_weekdays' in payload:
         settings.work_weekdays = _weekdays(payload['work_weekdays'])
     if 'missing_days_threshold' in payload:
@@ -147,6 +151,7 @@ def settings_json(settings: CheckinSettings) -> Dict[str, Any]:
         'mode': settings.mode,
         'dry_run': settings.dry_run,
         'ask_time': _hhmm(settings.ask_time),
+        'language': settings.language,
         'work_weekdays': list(settings.work_weekdays or []),
         'missing_days_threshold': settings.missing_days_threshold,
         'daily_hours_threshold': float(settings.daily_hours_threshold),

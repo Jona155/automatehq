@@ -28,6 +28,7 @@ from ...models.checkins import (
     CheckinEmployeeState,
     CheckinMessage,
     CheckinPrompt,
+    CheckinSettings,
     PROMPT_ANSWERED,
     PROMPT_NO_REPLY,
     PROMPT_SENT,
@@ -35,14 +36,11 @@ from ...models.checkins import (
     REPORT_CONFIRMED,
     REPORT_NEEDS_REVIEW,
 )
-from ...models.business import Business
-from ...models.sites import Employee
 from ..missing_cards_service import _LOCAL_TZ
 from ..whatsapp_listener_client import WhatsAppListenerClient
-from . import interpreter, is_enabled, time_parser as tp
+from . import interpreter, is_enabled, texts, time_parser as tp
 from .interpreter import CLARIFY, IGNORE, RECORD, Context, Outcome
-from .scheduler import local_now
-from .sender import REPLY_WINDOW, question_text
+from .sender import REPLY_WINDOW
 
 logger = logging.getLogger(__name__)
 
@@ -78,41 +76,11 @@ class ModelUnavailable(Exception):
     """The model could not be reached; the entry is retried on the next poll."""
 
 
-# --- texts sent to the employee (English) --------------------------------------
-def _day(work_date: date) -> str:
-    return work_date.strftime('%a %d %b')
-
-
-def _hours(value: float) -> str:
-    return f'{value:g}h'
-
-
-def describe(kind: str, start, end, hours) -> str:
-    if kind == tp.WORKED:
-        return f'{start.strftime("%H:%M")}–{end.strftime("%H:%M")} ({_hours(hours)})'
-    return {tp.SICK: 'sick day', tp.VACATION: 'vacation day'}.get(kind, 'did not work')
-
-
-def echo_text(work_date: date, outcome: Outcome) -> str:
-    return (f'Recorded for {_day(work_date)}: {describe(outcome.kind, outcome.start, outcome.end, outcome.hours)}.\n'
-            'If this is wrong, reply with the correct start and finish time.')
-
-
-def clarify_text(work_date: date, outcome: Outcome) -> str:
-    if len(outcome.options) >= 2:
-        choices = ' or '.join(f'{a.strftime("%H:%M")}–{b.strftime("%H:%M")}' for a, b in outcome.options[:2])
-        return (f'Just to be sure about {_day(work_date)}: was it {choices}?\n'
-                'Please reply with both times and am/pm, for example: 7:00am to 4:00pm.')
-    return (f'Sorry, I could not read that. What time did you start and finish work on {_day(work_date)}?\n'
-            'Please write both times with am/pm, for example: 7:00am to 4:00pm. '
-            'If you did not work that day, reply "did not work".')
-
-
-TEXT_ONLY = ('Please send your start and finish time as a text message, for example: 7:00am to 4:00pm.')
-UNREADABLE_EDIT = ('We saw that you edited your message but could not read the change. '
-                   'Please send your start and finish time again.')
-TOO_LONG = 'That message is too long for us to read. Please send only your start and finish time, for example: 7:00 to 16:00.'
-HANDED_OVER = 'Thank you. We could not read the times, so your manager will check this day with you.'
+# --- texts sent to the employee: ``texts.py``, in the account's language ----------
+def _language(prompt: CheckinPrompt) -> str:
+    row = CheckinSettings.query.with_entities(CheckinSettings.language).filter_by(
+        business_id=prompt.business_id).first()
+    return row[0] if row else texts.EN
 
 
 # --- helpers --------------------------------------------------------------------
@@ -164,8 +132,6 @@ def _say(client, prompt: CheckinPrompt, text: str) -> None:
 
 def _context(prompt: CheckinPrompt, message: CheckinMessage, text: str, received_at: datetime,
              report: Optional[CheckinDayReport]) -> Context:
-    employee = db.session.get(Employee, prompt.employee_id)
-    business = db.session.get(Business, prompt.business_id)
     earlier = [
         ('employee', row.text) for row in CheckinMessage.query.filter(
             CheckinMessage.prompt_id == prompt.id, CheckinMessage.text.isnot(None),
@@ -187,7 +153,7 @@ def _context(prompt: CheckinPrompt, message: CheckinMessage, text: str, received
         text=text,
         work_date=prompt.work_date,
         sent_at=received_at.astimezone(_LOCAL_TZ),
-        question=question_text(employee.full_name if employee else '', business.name if business else '', prompt.work_date),
+        question=texts.QUESTION_FOR_MODEL,
         earlier=earlier,
         recent_days=list(reversed(recent[:5])),
         recorded=_report_summary(report) if report is not None and report.state != REPORT_NEEDS_REVIEW else None,
@@ -246,7 +212,7 @@ def _hand_to_admin(client, prompt, report, message, tell_employee=True) -> str:
     message.outcome = NEEDS_REVIEW
     db.session.commit()
     if tell_employee and not already_handed:        # said once, however many messages follow
-        _say(client, prompt, HANDED_OVER)
+        _say(client, prompt, texts.text('handed_over', _language(prompt)))
     return NEEDS_REVIEW
 
 
@@ -283,7 +249,7 @@ def _read_text(client, prompt: CheckinPrompt, message: CheckinMessage, text: str
         return _hand_to_admin(client, prompt, report, message, tell_employee=False)
     if len(text) > interpreter.MAX_REPLY_CHARS:
         # Not an answer to "when did you start and finish": never sent to the model.
-        return _ask_again(client, prompt, report, message, TOO_LONG)
+        return _ask_again(client, prompt, report, message, texts.text('too_long', _language(prompt)))
     if _readings_today(prompt.business_id) >= MAX_READINGS_PER_DAY:
         logger.error('[Checkins] daily reading limit (%s) reached for business %s; replies are left for an admin',
                      MAX_READINGS_PER_DAY, prompt.business_id)
@@ -319,12 +285,14 @@ def _read_text(client, prompt: CheckinPrompt, message: CheckinMessage, text: str
         db.session.commit()
         return NOT_ABOUT_HOURS
     if outcome.action == CLARIFY:
-        return _ask_again(client, prompt, report, message, clarify_text(prompt.work_date, outcome))
+        return _ask_again(client, prompt, report, message,
+                          texts.clarify_text(_language(prompt), prompt.work_date, outcome.options))
 
     _write_report(prompt, report, message, outcome, REPORT_CONFIRMED)
     message.outcome = RECORDED
     db.session.commit()
-    _say(client, prompt, echo_text(prompt.work_date, outcome))
+    _say(client, prompt, texts.echo_text(_language(prompt), prompt.work_date, outcome.kind, outcome.start,
+                                         outcome.end, outcome.hours))
     return RECORDED
 
 
@@ -387,14 +355,15 @@ def handle_entry(entry: dict, client, reader=None) -> Optional[str]:
         return message.outcome
 
     if event == 'edit' and not (text or '').strip():
-        return _ask_again(client, prompt, _report_for(prompt), message, UNREADABLE_EDIT)
+        return _ask_again(client, prompt, _report_for(prompt), message,
+                          texts.text('unreadable_edit', _language(prompt)))
 
     if not (text or '').strip():
         # A voice note, a picture, a sticker.
         if prompt.status == PROMPT_SENT:
             prompt.status, prompt.answered_at = PROMPT_ANSWERED, received_at
             _reset_streak(prompt.employee_id)
-        return _ask_again(client, prompt, _report_for(prompt), message, TEXT_ONLY)
+        return _ask_again(client, prompt, _report_for(prompt), message, texts.text('text_only', _language(prompt)))
 
     return _read_text(client, prompt, message, text, received_at, reader)
 

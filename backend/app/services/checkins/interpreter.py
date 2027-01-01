@@ -75,8 +75,9 @@ class Outcome:
 
 
 SYSTEM_PROMPT = """You read WhatsApp replies from employees who were asked what time they started and \
-finished work on a given day. Employees write informally, often in simple or broken English, sometimes in \
-another language. Work out what they mean.
+finished work on a given day. Employees write informally, often in simple or broken English or in Sinhala \
+(also typed in Latin letters: "ow"/"ou" is yes, "na"/"naha"/"nehe" is no, "asaneepai"/"leda" is sick, \
+"wada" is work, "nivadu" is leave), sometimes in another language. Work out what they mean.
 
 Rules:
 - Give times in 24-hour HH:MM. When am/pm is not written, decide it from the evidence: a shift that had already \

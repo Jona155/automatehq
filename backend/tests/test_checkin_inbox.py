@@ -19,7 +19,7 @@ from backend.app.models.sites import Employee, Site
 from backend.app.models.users import User
 from backend.app.auth_utils import encode_auth_token
 from backend.app.repositories.business_repository import BusinessRepository
-from backend.app.services.checkins import inbox, interpreter, time_parser as tp
+from backend.app.services.checkins import inbox, interpreter, texts, time_parser as tp
 from backend.app.services.checkins.interpreter import CLARIFY, IGNORE, RECORD, Context, ModelReading
 from backend.app.services.missing_cards_service import _LOCAL_TZ
 
@@ -233,6 +233,23 @@ class InboxTests(unittest.TestCase):
         self.assertEqual((self.report().state, self.report().from_time), ('CONFIRMED', time(7)))
         # The second and third readings were given the earlier messages.
         self.assertEqual([text for _, text in self.calls[2].earlier][:2], ['worked 8 hours', '8 hours like always'])
+
+    def test_everything_we_answer_is_in_the_language_of_the_account(self):
+        CheckinSettings.query.filter_by(business_id=self.business_id).update({'language': 'si'})
+        db.session.commit()
+        self.reply(None, media='voice')
+        self.reply('worked 8 hours')
+        self.reply('7 සිට 4 දක්වා')
+        self.readings = [model('UNCLEAR'), model('WORKED', '07:00', '16:00')]
+        self.poll()
+        said = [text for _, text in self.listener.sent]
+        self.assertEqual(said[0], texts.text('text_only', 'si'))
+        self.assertEqual(said[1], texts.text('handed_over', 'si'))     # the one follow-up was the voice note's
+        self.assertIn('22/12 දිනය සඳහා සටහන් කළා: 07:00–16:00 (පැය 9).', said[2])
+        self.assertFalse(any('Recorded' in text or 'Please' in text for text in said))
+        # The model is told what we asked in English, whatever language it went out in.
+        self.assertIn('What time did you start and finish work today?', self.calls[0].question)
+        self.assertEqual(float(self.report().total_hours), 9.0)
 
     def test_two_possible_readings_are_offered_in_the_question(self):
         late = datetime(2026, 12, 22, 23, 30, tzinfo=_LOCAL_TZ)

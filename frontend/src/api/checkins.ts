@@ -15,11 +15,15 @@ export interface CheckinStatus {
 
 export type CheckinMode = 'OFF' | 'SELECTED_SITES' | 'ALL_SITES';
 
+export type CheckinLanguage = 'en' | 'si';
+
 export interface CheckinSettings {
   mode: CheckinMode;
   dry_run: boolean;
   /** 'HH:MM', Israel time */
   ask_time: string;
+  /** The language of the messages employees receive. */
+  language: CheckinLanguage;
   /** Python weekday numbers: Monday=0 … Sunday=6 */
   work_weekdays: number[];
   missing_days_threshold: number;
@@ -57,6 +61,8 @@ export interface CheckinSettingsPayload {
   settings: CheckinSettings;
   sites: CheckinSite[];
   usage: { month: string; messages: number; cap: number };
+  /** The exact messages employees receive, in the saved language. */
+  message_preview: { key: string; text: string }[];
   not_reachable: CheckinEmployeeDecision[];
   /** Today (Israel time): employees of the sites that are on, and how many will be asked. */
   today: { date: string; working_day: boolean; employees: number; to_ask: number };

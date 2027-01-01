@@ -18,9 +18,10 @@ from ..models.checkins import (
     PROMPT_ANSWERED, PROMPT_NO_REPLY, PROMPT_SENT, REPORT_NEEDS_REVIEW,
     CheckinDayReport, CheckinEmployeeState, CheckinMessage, CheckinPrompt,
 )
+from ..models.business import Business
 from ..models.sites import Employee
 from ..services import checkins
-from ..services.checkins import live_view, scheduler
+from ..services.checkins import live_view, scheduler, texts
 from ..services.checkins import settings_service as cfg
 from ..utils import utc_now
 from .utils import api_response
@@ -115,6 +116,7 @@ def _last_asked_day(today):
 
 def _settings_payload():
     settings = cfg.get_or_create_settings(g.business_id)
+    business = db.session.get(Business, g.business_id)
     rows = cfg.site_rows(g.business_id)
     today = scheduler.local_now().date()
     last_day, last_by_site = _last_asked_day(today)
@@ -142,6 +144,8 @@ def _settings_payload():
             'messages': scheduler.messages_used(g.business_id, today),
             'cap': settings.monthly_message_cap,
         },
+        # The exact messages employees receive, in the saved language.
+        'message_preview': texts.preview(settings.language, business.name if business else '', today),
         'not_reachable': [_decision_json(d) for d in decisions if d.action != scheduler.ASK],
         # What the page shows up front.
         'today': {

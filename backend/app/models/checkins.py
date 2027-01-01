@@ -27,6 +27,10 @@ CHANNELS = (CHANNEL_LISTENER, CHANNEL_TWILIO)
 # date.weekday(): Monday=0 … Sunday=6. Sunday–Friday by default.
 DEFAULT_WORK_WEEKDAYS = [6, 0, 1, 2, 3, 4]
 
+LANGUAGE_ENGLISH = 'en'
+LANGUAGE_SINHALA = 'si'
+LANGUAGES = (LANGUAGE_ENGLISH, LANGUAGE_SINHALA)
+
 PROMPT_PLANNED = 'PLANNED'
 PROMPT_SENT = 'SENT'
 PROMPT_ANSWERED = 'ANSWERED'
@@ -60,6 +64,8 @@ class CheckinSettings(db.Model):
     dry_run = db.Column(db.Boolean, nullable=False, default=True, server_default='true')
     # Local (Israel) time of the daily question.
     ask_time = db.Column(db.Time, nullable=False, default=time(18, 0), server_default='18:00')
+    # The language of everything sent to employees.
+    language = db.Column(db.Text, nullable=False, default=LANGUAGE_ENGLISH, server_default=LANGUAGE_ENGLISH)
     work_weekdays = db.Column(JSONB, nullable=False, default=lambda: list(DEFAULT_WORK_WEEKDAYS),
                               server_default='[6, 0, 1, 2, 3, 4]')
     missing_days_threshold = db.Column(db.SmallInteger, nullable=False, default=3, server_default='3')
