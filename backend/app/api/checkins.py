@@ -18,9 +18,10 @@ from ..models.checkins import (
     PROMPT_ANSWERED, PROMPT_NO_REPLY, PROMPT_SENT, REPORT_NEEDS_REVIEW,
     CheckinDayReport, CheckinEmployeeState, CheckinMessage, CheckinPrompt,
 )
+from ..models.business import Business
 from ..models.sites import Employee
 from ..services import checkins
-from ..services.checkins import live_view, scheduler
+from ..services.checkins import live_view, scheduler, texts
 from ..services.checkins import settings_service as cfg
 from ..utils import utc_now
 from .utils import api_response
@@ -99,7 +100,8 @@ _ASKED = (PROMPT_SENT, PROMPT_ANSWERED, PROMPT_NO_REPLY)
 
 def _last_asked_day(today):
     """The latest day before today on which questions really went out, and per
-    site how many were asked and how many answered. ``(None, {})`` when none."""
+    site how many employees were asked and how many answered (a day with two
+    questions counts each employee once). ``(None, {})`` when none."""
     asked = [CheckinPrompt.business_id == g.business_id, CheckinPrompt.dry_run.is_(False),
              CheckinPrompt.status.in_(_ASKED)]
     day = db.session.query(func.max(CheckinPrompt.work_date)).filter(
@@ -107,8 +109,8 @@ def _last_asked_day(today):
     if day is None:
         return None, {}
     counts = db.session.query(
-        CheckinPrompt.site_id, func.count(CheckinPrompt.id),
-        func.sum(case((CheckinPrompt.status == PROMPT_ANSWERED, 1), else_=0)),
+        CheckinPrompt.site_id, func.count(func.distinct(CheckinPrompt.employee_id)),
+        func.count(func.distinct(case((CheckinPrompt.status == PROMPT_ANSWERED, CheckinPrompt.employee_id)))),
     ).filter(*asked, CheckinPrompt.work_date == day).group_by(CheckinPrompt.site_id).all()
     return day, {site_id: {'asked': int(n), 'answered': int(answered or 0)} for site_id, n, answered in counts}
 
@@ -141,7 +143,11 @@ def _settings_payload():
             'month': today.strftime('%Y-%m'),
             'messages': scheduler.messages_used(g.business_id, today),
             'cap': settings.monthly_message_cap,
+            # The most one employee can be sent in a day under the saved settings.
+            'per_employee_per_day': cfg.messages_per_day(settings),
         },
+        # The exact messages employees will receive, in the chosen language.
+        'message_preview': texts.preview(settings, _business_name(), today),
         'not_reachable': [_decision_json(d) for d in decisions if d.action != scheduler.ASK],
         # What the page shows up front.
         'today': {
@@ -157,6 +163,11 @@ def _settings_payload():
         },
         'needs_review': needs_review,
     }
+
+
+def _business_name():
+    business = db.session.get(Business, g.business_id)
+    return business.name if business else ''
 
 
 @_admin('/settings')

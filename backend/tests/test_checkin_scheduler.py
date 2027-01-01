@@ -35,6 +35,9 @@ def at(day, hour, minute=0):
 class CheckinFoundationTests(unittest.TestCase):
     def setUp(self):
         sender._retry_not_before = None
+        no_pause = patch.object(sender, '_sleep', lambda _: None)   # the random gap between sends
+        no_pause.start()
+        self.addCleanup(no_pause.stop)
         self.env = patch.dict(os.environ, {'CHECKINS_ENABLED': 'true'})
         self.env.start()
         self.app = create_app()

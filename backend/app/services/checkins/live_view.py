@@ -46,6 +46,7 @@ NO_ANSWER = 'NO_ANSWER'          # asked, never answered
 WAITING = 'WAITING'              # asked, the answer is still open
 NEEDS_REVIEW = 'NEEDS_REVIEW'    # the answer could not be read
 NOT_SENT = 'NOT_SENT'            # the question could not be delivered
+PARTIAL = 'PARTIAL'              # only the start or only the finish was reported
 OTHER_SITE = 'OTHER_SITE'        # the reports count this day at another site
 
 # Hours within this of each other count as the same day (half an hour).
@@ -108,6 +109,9 @@ def _state(self_row, report_value, prompt, other_site) -> Optional[str]:
             return NEEDS_REVIEW
         if self_row.state == REPORT_APPROVED:
             return APPROVED
+        if not self_row.day_status and (self_row.from_time is None or self_row.to_time is None):
+            # Half a day cannot be compared with the report yet.
+            return PARTIAL
         if has_report:
             return MATCH if _same(self_row, report_value) else DIFFERENT
         return SELF
@@ -115,12 +119,13 @@ def _state(self_row, report_value, prompt, other_site) -> Optional[str]:
         return REPORT_ONLY
     if other_site:
         return OTHER_SITE
-    if prompt is not None:
-        if prompt.status == PROMPT_NO_REPLY:
-            return NO_ANSWER
-        if prompt.status in (PROMPT_SENT, PROMPT_ANSWERED):
+    # ``prompt`` is the set of statuses of the day's questions (one or two).
+    if prompt:
+        if prompt & {PROMPT_SENT, PROMPT_ANSWERED}:
             return WAITING
-        if prompt.status == PROMPT_FAILED:
+        if PROMPT_NO_REPLY in prompt:
+            return NO_ANSWER
+        if PROMPT_FAILED in prompt:
             return NOT_SENT
     return None
 
@@ -157,9 +162,9 @@ def build(business_id, site: Site, month: date, today: date) -> Dict[str, Any]:
     by_employee_self: Dict[Any, Dict[int, CheckinDayReport]] = {}
     for row in self_rows:
         by_employee_self.setdefault(row.employee_id, {})[row.day_of_month] = row
-    by_employee_prompt: Dict[Any, Dict[int, CheckinPrompt]] = {}
+    by_employee_prompt: Dict[Any, Dict[int, set]] = {}
     for prompt in prompts:
-        by_employee_prompt.setdefault(prompt.employee_id, {})[prompt.work_date.day] = prompt
+        by_employee_prompt.setdefault(prompt.employee_id, {}).setdefault(prompt.work_date.day, set()).add(prompt.status)
 
     # Everyone the Summary report lists, the site's active employees, and
     # anyone who answered or was asked here this month.
@@ -197,7 +202,7 @@ def build(business_id, site: Site, month: date, today: date) -> Dict[str, Any]:
 
     rows, alerts, review = [], [], []
     counts = {state: 0 for state in (SELF, APPROVED, MATCH, DIFFERENT, REPORT_ONLY, NO_ANSWER, WAITING,
-                                     NEEDS_REVIEW, NOT_SENT, OTHER_SITE)}
+                                     NEEDS_REVIEW, NOT_SENT, OTHER_SITE, PARTIAL)}
     total_self_hours = 0.0
     for emp in sorted(people.values(), key=lambda e: e.full_name or ''):
         key = str(emp.id)
@@ -269,8 +274,9 @@ def build(business_id, site: Site, month: date, today: date) -> Dict[str, Any]:
         'employees': rows,
         'counts': counts,
         'tiles': {
-            'asked_today': len(today_prompts),
-            'answered_today': sum(1 for p in today_prompts if p.status == PROMPT_ANSWERED),
+            # Employees, not questions: a day may hold two questions each.
+            'asked_today': len({p.employee_id for p in today_prompts}),
+            'answered_today': len({p.employee_id for p in today_prompts if p.status == PROMPT_ANSWERED}),
             'self_hours': round(total_self_hours, 2),
             'employees_with_alerts': len({a['employee_id'] for a in alerts}),
             'to_decide': counts[NEEDS_REVIEW] + counts[DIFFERENT],

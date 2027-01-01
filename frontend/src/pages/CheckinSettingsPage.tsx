@@ -8,6 +8,7 @@ import {
   updateCheckinSettings,
   updateCheckinSite,
   type CheckinAction,
+  type CheckinLanguage,
   type CheckinMode,
   type CheckinSettings,
   type CheckinSettingsPayload,
@@ -34,6 +35,29 @@ const REASONS: Record<CheckinAction, string> = {
   PAUSED: 'מושהה (לא ענה כמה ימים, או הושהה ידנית)',
   NOT_WORKING: 'יום שאינו יום עבודה לעובד',
   CAP: 'תקרת ההודעות החודשית הושגה',
+};
+
+const LANGUAGES: { value: CheckinLanguage; label: string }[] = [
+  { value: 'en', label: 'אנגלית' },
+  { value: 'si', label: 'סינהלית' },
+];
+
+const DEFAULT_REMINDER_MINUTES = 30;
+
+// message_preview keys, in the words of the admin.
+const PREVIEW_LABELS: Record<string, string> = {
+  day: 'השאלה היומית',
+  day_reminder: 'תזכורת',
+  morning: 'שאלת הבוקר',
+  morning_reminder: 'תזכורת בוקר',
+  sick_question: 'אין תשובה גם לתזכורת',
+  sick_yes: 'ענה "כן" ליום מחלה',
+  sick_no: 'ענה "לא" ליום מחלה (עובר לבדיקת מנהל)',
+  evening: 'שאלת הערב',
+  evening_reminder: 'תזכורת ערב',
+  evening_no_start: 'שאלת הערב למי שלא דיווח התחלה',
+  recorded_start: 'אישור שעת התחלה',
+  recorded: 'אישור יום מלא',
 };
 
 const input =
@@ -162,10 +186,22 @@ export default function CheckinSettingsPage() {
       : {
           label: `פעיל ב-${sitesOn} אתרים`,
           tone: 'bg-emerald-100 text-emerald-800',
-          line: today.working_day
-            ? `שאלה אחת ב-WhatsApp בסוף כל יום עבודה. היום השאלה יוצאת בשעה ${data.settings.ask_time}.`
-            : 'שאלה אחת ב-WhatsApp בסוף כל יום עבודה. היום אינו יום עבודה, ולא נשלחות שאלות.',
+          line: `${
+            data.settings.morning_enabled
+              ? `שתי שאלות ב-WhatsApp בכל יום עבודה: התחלה ב-${data.settings.morning_ask_time} וסיום ב-${data.settings.ask_time}.`
+              : 'שאלה אחת ב-WhatsApp בסוף כל יום עבודה.'
+          } ${
+            !today.working_day
+              ? 'היום אינו יום עבודה, ולא נשלחות שאלות.'
+              : data.settings.morning_enabled
+                ? ''
+                : `היום השאלה יוצאת בשעה ${data.settings.ask_time}.`
+          }`.trim(),
         };
+  // Questions and follow-ups a full month of today's reachable employees could take.
+  const monthlyNeed = today.to_ask * usage.per_employee_per_day * Math.max(1, data.settings.work_weekdays.length) * 4.5;
+  const capTooLow = !off && !dryRun && monthlyNeed > usage.cap;
+  const reminderOn = draft.reminder_minutes !== 0;   // an emptied field is still "on"
 
   return (
     <div className="min-h-full bg-slate-50">
@@ -230,6 +266,17 @@ export default function CheckinSettingsPage() {
             </div>
           </Tile>
         </div>
+
+        {capTooLow && (
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-sm text-amber-900 flex items-start gap-2">
+            <span className="material-symbols-outlined text-[18px]">warning</span>
+            <span className="flex-1">
+              בהגדרות הנוכחיות עובד יכול לקבל עד {usage.per_employee_per_day} הודעות ביום, כ-
+              {Math.round(monthlyNeed).toLocaleString()} הודעות בחודש לכל העובדים. התקרה החודשית היא{' '}
+              {usage.cap.toLocaleString()}, ובהגעה אליה השליחה נעצרת. כדאי להגדיל את התקרה.
+            </span>
+          </div>
+        )}
 
         <section className="bg-white rounded-xl border border-slate-200 p-5 flex flex-wrap gap-5">
           <div className="flex-[3_1_420px] min-w-0">
@@ -437,9 +484,75 @@ export default function CheckinSettingsPage() {
             </Card>
 
             <Card title="מתי שואלים">
-              <Row label="שעת השאלה" hint="לכל האתרים, שעון ישראל">
-                <input type="time" className={input} value={draft.ask_time} onChange={(e) => set('ask_time', e.target.value)} />
-              </Row>
+              <div className="flex gap-2">
+                {[
+                  { value: false, label: 'פעם ביום', sub: 'התחלה וסיום, בסוף היום' },
+                  { value: true, label: 'פעמיים ביום', sub: 'התחלה בבוקר, סיום בערב' },
+                ].map((option) => {
+                  const on = draft.morning_enabled === option.value;
+                  return (
+                    <button
+                      key={String(option.value)}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => setDraft({ ...draft, morning_enabled: option.value, sick_question: option.value && draft.sick_question })}
+                      className={`flex-1 rounded-[10px] border px-3 py-2 text-start ${
+                        on ? 'border-primary ring-1 ring-primary bg-primary/5' : 'border-slate-300 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className={`block text-sm font-semibold ${on ? 'text-sky-800' : 'text-slate-900'}`}>{option.label}</span>
+                      <span className="block text-[12.5px] text-slate-500">{option.sub}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mt-2">
+                {draft.morning_enabled && (
+                  <Row label="שאלת הבוקר" hint="באיזו שעה התחלת לעבוד">
+                    <input type="time" className={input} value={draft.morning_ask_time} onChange={(e) => set('morning_ask_time', e.target.value)} />
+                  </Row>
+                )}
+                <Row
+                  label={draft.morning_enabled ? 'שאלת הערב' : 'שעת השאלה'}
+                  hint={draft.morning_enabled ? 'באיזו שעה סיימת לעבוד' : 'לכל האתרים, שעון ישראל'}
+                >
+                  <input type="time" className={input} value={draft.ask_time} onChange={(e) => set('ask_time', e.target.value)} />
+                </Row>
+              </div>
+              <div className="mt-1.5 border-t border-slate-100 pt-2.5 space-y-2.5">
+                <div className="flex items-start gap-3">
+                  <Switch
+                    on={reminderOn}
+                    label="תזכורת"
+                    onChange={(v) =>
+                      setDraft({ ...draft, reminder_minutes: v ? DEFAULT_REMINDER_MINUTES : 0, sick_question: v && draft.sick_question })
+                    }
+                  />
+                  <div className="flex-1">
+                    <div className="text-sm font-medium text-slate-900">תזכורת למי שלא ענה</div>
+                    <div className="text-[12.5px] leading-snug text-slate-500">תזכורת אחת לכל שאלה, רק אם לא התקבלה תשובה.</div>
+                  </div>
+                  {reminderOn && (
+                    <label className="flex items-center gap-1.5 text-[12.5px] text-slate-500">
+                      אחרי
+                      <NumberInput value={draft.reminder_minutes} min={10} max={180} step={5} onChange={(v) => set('reminder_minutes', v)} narrow />
+                      דק׳
+                    </label>
+                  )}
+                </div>
+                {draft.morning_enabled && reminderOn && (
+                  <div className="flex items-start gap-3">
+                    <Switch on={draft.sick_question} label="שאלת יום מחלה" onChange={(v) => set('sick_question', v)} />
+                    <div>
+                      <div className="text-sm font-medium text-slate-900">שאלת יום מחלה</div>
+                      <div className="text-[12.5px] leading-snug text-slate-500">
+                        אם אין תשובה גם לתזכורת הבוקר, העובד נשאל אם לדווח יום מחלה. "כן" נרשם כמחלה והעובד מופנה למנהל השטח;
+                        "לא" עובר לבדיקת מנהל.
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
               <div className="mt-2 text-sm font-medium text-slate-900 mb-2">ימי עבודה</div>
               <div className="flex flex-wrap gap-1.5">
                 {WEEKDAYS.map((day) => {
@@ -462,6 +575,31 @@ export default function CheckinSettingsPage() {
                 })}
               </div>
               <p className="mt-2 text-[12.5px] text-slate-500">חגים שסומנו בדוח ההיעדרויות מדולגים.</p>
+            </Card>
+
+            <Card title="נוסח ההודעות" sub="מה העובדים מקבלים, לפי ההגדרות השמורות.">
+              <Row label="שפת ההודעות">
+                <select
+                  className={input}
+                  value={draft.language}
+                  onChange={(e) => set('language', e.target.value as CheckinLanguage)}
+                >
+                  {LANGUAGES.map((language) => (
+                    <option key={language.value} value={language.value}>{language.label}</option>
+                  ))}
+                </select>
+              </Row>
+              {dirty && <p className="text-[12.5px] text-slate-500">הנוסח יתעדכן אחרי שמירה.</p>}
+              <ul className="mt-2 max-h-[360px] overflow-y-auto space-y-2.5">
+                {data.message_preview.map((message) => (
+                  <li key={message.key}>
+                    <div className="text-[12.5px] font-medium text-slate-500">{PREVIEW_LABELS[message.key] ?? message.key}</div>
+                    <div dir="auto" className="mt-0.5 whitespace-pre-line rounded-lg bg-slate-50 px-3 py-2 text-[13px] leading-snug text-slate-800">
+                      {message.text}
+                    </div>
+                  </li>
+                ))}
+              </ul>
             </Card>
 
             <Card title="התראות ותקרה">
@@ -545,12 +683,12 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
   );
 }
 
-function NumberInput({ value, min, max, step, onChange }: { value: number; min: number; max: number; step?: number; onChange: (value: number) => void }) {
+function NumberInput({ value, min, max, step, narrow, onChange }: { value: number; min: number; max: number; step?: number; narrow?: boolean; onChange: (value: number) => void }) {
   return (
     <input
       type="number"
       dir="ltr"
-      className={`${input} w-28`}
+      className={`${input} ${narrow ? 'w-[72px]' : 'w-28'}`}
       value={Number.isFinite(value) ? value : ''}
       min={min}
       max={max}

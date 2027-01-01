@@ -15,11 +15,23 @@ export interface CheckinStatus {
 
 export type CheckinMode = 'OFF' | 'SELECTED_SITES' | 'ALL_SITES';
 
+export type CheckinLanguage = 'en' | 'si';
+
 export interface CheckinSettings {
   mode: CheckinMode;
   dry_run: boolean;
-  /** 'HH:MM', Israel time */
+  /** 'HH:MM', Israel time. With a morning question, the time of the evening one. */
   ask_time: string;
+  /** Two questions a day: the start in the morning, the finish at ask_time. */
+  morning_enabled: boolean;
+  /** 'HH:MM', Israel time */
+  morning_ask_time: string;
+  /** Minutes before an unanswered question is asked once more; 0 = no reminder. */
+  reminder_minutes: number;
+  /** Morning only: ask about a sick day when the reminder goes unanswered too. */
+  sick_question: boolean;
+  /** The language of the messages employees receive. */
+  language: CheckinLanguage;
   /** Python weekday numbers: Monday=0 … Sunday=6 */
   work_weekdays: number[];
   missing_days_threshold: number;
@@ -56,7 +68,9 @@ export interface CheckinEmployeeDecision {
 export interface CheckinSettingsPayload {
   settings: CheckinSettings;
   sites: CheckinSite[];
-  usage: { month: string; messages: number; cap: number };
+  usage: { month: string; messages: number; cap: number; per_employee_per_day: number };
+  /** The exact messages the saved settings send, in order. */
+  message_preview: { key: string; text: string }[];
   not_reachable: CheckinEmployeeDecision[];
   /** Today (Israel time): employees of the sites that are on, and how many will be asked. */
   today: { date: string; working_day: boolean; employees: number; to_ask: number };
@@ -129,7 +143,7 @@ export async function setCheckinEmployeePaused(employeeId: string, paused: boole
 // --- live hours -----------------------------------------------------------------
 export type LiveCellState =
   | 'SELF' | 'APPROVED' | 'MATCH' | 'DIFFERENT' | 'REPORT_ONLY'
-  | 'NO_ANSWER' | 'WAITING' | 'NEEDS_REVIEW' | 'NOT_SENT' | 'OTHER_SITE';
+  | 'NO_ANSWER' | 'WAITING' | 'NEEDS_REVIEW' | 'NOT_SENT' | 'OTHER_SITE' | 'PARTIAL';
 
 export interface LiveSelfValue {
   from_time: string | null;

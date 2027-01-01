@@ -3,7 +3,9 @@
 ``decide_day`` works out, without writing anything, what happens to every
 employee of the sites that have check-ins on: asked, or skipped and why.
 ``plan_due`` turns the ones whose ask time has come into ``checkin_prompts``
-rows — one per employee per date, so running it again changes nothing.
+rows — one per employee per date per question (``settings_service.slots``: one
+after the shift, or a morning and an evening one), so running it again changes
+nothing.
 
 Sending is a separate step (the channel); a prompt planned in dry-run mode is
 never sent.
@@ -16,12 +18,13 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Any, Dict, List, Optional
 
+from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError
 
 from ...extensions import db
 from ...models.absences import AbsenceEmployeeDaySettings, AbsenceMonthSettings
 from ...models.checkins import (
-    MODE_OFF, PROMPT_ANSWERED, PROMPT_NO_REPLY, PROMPT_PLANNED, PROMPT_SENT, PROMPT_SKIPPED,
+    KIND_DAY, MODE_OFF, PROMPT_ANSWERED, PROMPT_NO_REPLY, PROMPT_PLANNED, PROMPT_SENT, PROMPT_SKIPPED,
     CheckinEmployeeState, CheckinPrompt, CheckinSettings,
 )
 from ...models.sites import Employee
@@ -72,15 +75,17 @@ def is_working_day(settings: CheckinSettings, day: date) -> bool:
 
 
 def messages_used(business_id, day: date) -> int:
-    """Questions actually sent in ``day``'s month, plus those waiting to go out."""
+    """Questions and their follow-ups (reminder, sick-day question) actually
+    sent in ``day``'s month, plus the questions waiting to go out."""
     first = _month_start(day)
     last = first.replace(day=calendar.monthrange(first.year, first.month)[1])
-    base = CheckinPrompt.query.filter(
-        CheckinPrompt.business_id == business_id, CheckinPrompt.work_date.between(first, last),
-    )
-    sent = base.filter(CheckinPrompt.status.in_(_COUNTED_STATUSES)).count()
-    waiting = base.filter(CheckinPrompt.status == PROMPT_PLANNED, CheckinPrompt.dry_run.is_(False)).count()
-    return sent + waiting
+    in_month = (CheckinPrompt.business_id == business_id, CheckinPrompt.work_date.between(first, last))
+    per_prompt = 1 + CheckinPrompt.reminders_sent + case((CheckinPrompt.sick_asked_at.isnot(None), 1), else_=0)
+    sent = db.session.query(func.coalesce(func.sum(per_prompt), 0)).filter(
+        *in_month, CheckinPrompt.status.in_(_COUNTED_STATUSES)).scalar()
+    waiting = CheckinPrompt.query.filter(
+        *in_month, CheckinPrompt.status == PROMPT_PLANNED, CheckinPrompt.dry_run.is_(False)).count()
+    return int(sent) + waiting
 
 
 def decide_day(settings: CheckinSettings, day: date, check_calendar: bool = True) -> List[Decision]:
@@ -143,33 +148,49 @@ def decide_day(settings: CheckinSettings, day: date, check_calendar: bool = True
 
 
 def plan_business(settings: CheckinSettings, now: datetime) -> Dict[str, int]:
-    """Create today's prompts for the employees whose ask time has come."""
+    """Create today's prompts for the questions whose ask time has come."""
     today = now.date()
     counts = {'planned': 0, 'skipped': 0}
+    due = []
+    for kind, ask_time in cfg.slots(settings):
+        ask_at = datetime.combine(today, ask_time, tzinfo=now.tzinfo)
+        if ask_at <= now <= ask_at + LATEST_SEND_AFTER:
+            due.append((kind, ask_at))
+    if not due:
+        return counts
     decisions = decide_day(settings, today)
     if not decisions:
         return counts
-    existing = {
-        row[0] for row in CheckinPrompt.query.with_entities(CheckinPrompt.employee_id).filter(
-            CheckinPrompt.business_id == settings.business_id, CheckinPrompt.work_date == today,
-        )
-    }
+    existing: Dict[Any, set] = {}
+    for employee_id, kind in CheckinPrompt.query.with_entities(CheckinPrompt.employee_id, CheckinPrompt.kind).filter(
+        CheckinPrompt.business_id == settings.business_id, CheckinPrompt.work_date == today,
+    ):
+        existing.setdefault(employee_id, set()).add(kind)
     used = messages_used(settings.business_id, today)
+    for kind, ask_at in due:
+        counts = _plan_slot(settings, decisions, kind, ask_at, existing, used, counts)
+        used += counts.pop('_used')
+    db.session.commit()
+    return counts
+
+
+def _plan_slot(settings, decisions, kind, ask_at, existing, used, counts) -> Dict[str, int]:
+    today, added = ask_at.date(), 0
     for decision in decisions:
-        if decision.employee.id in existing:
-            continue
-        ask_at = datetime.combine(today, decision.ask_time, tzinfo=now.tzinfo)
-        if not ask_at <= now <= ask_at + LATEST_SEND_AFTER:
+        kinds = existing.get(decision.employee.id, set())
+        # The schedule was changed during the day: someone already asked for the
+        # whole day is not asked again in parts, and the other way round.
+        if kind in kinds or (kinds and (kind == KIND_DAY or KIND_DAY in kinds)):
             continue
         action = decision.action
         if action == ASK and not settings.dry_run:
-            if used >= settings.monthly_message_cap:
+            if used + added >= settings.monthly_message_cap:
                 action = SKIP_CAP
             else:
-                used += 1
+                added += 1
         prompt = CheckinPrompt(
             business_id=settings.business_id, employee_id=decision.employee.id, site_id=decision.site_id,
-            work_date=today, planned_for=ask_at, dry_run=settings.dry_run, channel=settings.channel,
+            work_date=today, kind=kind, planned_for=ask_at, dry_run=settings.dry_run, channel=settings.channel,
             status=PROMPT_PLANNED if action == ASK else PROMPT_SKIPPED,
             skip_reason=None if action == ASK else action,
         )
@@ -179,9 +200,9 @@ def plan_business(settings: CheckinSettings, now: datetime) -> Dict[str, int]:
                 db.session.add(prompt)
         except IntegrityError:
             continue
+        existing.setdefault(decision.employee.id, set()).add(kind)
         counts['planned' if action == ASK else 'skipped'] += 1
-    db.session.commit()
-    return counts
+    return {**counts, '_used': added}
 
 
 def plan_due(now: Optional[datetime] = None, business_id=None) -> Dict[str, int]:

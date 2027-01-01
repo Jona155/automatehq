@@ -78,7 +78,9 @@ class Reading:
     hours: Optional[float] = None
     overnight: bool = False
     # Every reading the written times allow, the likeliest for the reply time first.
-    options: Tuple[Tuple[time, time], ...] = field(default_factory=tuple)
+    # For a reply to a question about one time only (``read_single``) the other
+    # half of each pair is ``None``.
+    options: Tuple[Tuple[Optional[time], Optional[time]], ...] = field(default_factory=tuple)
 
     def to_json(self) -> dict:
         return {
@@ -87,7 +89,7 @@ class Reading:
             'end': self.end.strftime('%H:%M') if self.end else None,
             'hours': self.hours,
             'overnight': self.overnight,
-            'options': [[a.strftime('%H:%M'), b.strftime('%H:%M')] for a, b in self.options],
+            'options': [[value.strftime('%H:%M') if value else None for value in pair] for pair in self.options],
         }
 
 
@@ -191,6 +193,50 @@ def read_reply(text: str, *, work_date: Optional[date] = None, sent_at: Optional
     return resolve(first, second, work_date=work_date, sent_at=sent_at)
 
 
+START = 'START'
+END = 'END'
+
+
+def read_single(text: str, part: str, *, work_date: Optional[date] = None, sent_at: Optional[datetime] = None,
+                known_start: Optional[time] = None) -> Reading:
+    """The code's reading of a reply to a question about one time only: the
+    start (``part=START``) or the finish (``part=END``, with the start already
+    recorded). ``UNREADABLE`` unless exactly one clock time is written.
+
+    As everywhere here, nothing is ruled out, only ordered. A start: the reading
+    that had begun when the reply was sent ("7" sent at 07:10 is 07:00); when
+    neither had, the earlier one ("8" sent at 07:10 is 08:00); when both had
+    ("7" sent at 20:00), none stands out. A finish is read against the known
+    start exactly as a full reply would be.
+    """
+    text = text or ''
+    tokens = find_times(text)
+    if _DURATION_RE.search(text) or len(tokens) != len(_TIME_RE.findall(text)) or len(tokens) != 1:
+        return Reading(UNREADABLE)
+    token = tokens[0]
+    if part == END:
+        if known_start is None:
+            return Reading(UNREADABLE)
+        whole = resolve(TimeToken(known_start.hour, known_start.minute, True), token,
+                        work_date=work_date, sent_at=sent_at)
+        options = tuple((None, end) for _, end in whole.options)
+        if whole.kind != WORKED:
+            return Reading(AMBIGUOUS, options=options)
+        return Reading(WORKED, end=whole.end, hours=whole.hours, overnight=whole.overnight, options=options)
+    candidates = sorted(token.candidates())
+    day_start = datetime.combine(work_date, time(0)) if work_date else None
+    if sent_at and day_start:
+        limit = sent_at + timedelta(minutes=SENT_GRACE_MINUTES)
+        begun = [c for c in candidates if day_start + timedelta(minutes=c) <= limit]
+    else:
+        begun = list(candidates)
+    ordered = begun + [c for c in candidates if c not in begun]
+    options = tuple((_clock(c), None) for c in ordered)
+    if len(begun) > 1:
+        return Reading(AMBIGUOUS, options=options)
+    return Reading(WORKED, start=_clock(ordered[0]), options=options)
+
+
 def possible(start: time, end: time, *, work_date: Optional[date] = None, sent_at: Optional[datetime] = None) -> bool:
     """Whether a start and end already in 24-hour form can be true: the check
     for a reply this reader could not take apart itself ("seven till four")."""
@@ -199,6 +245,6 @@ def possible(start: time, end: time, *, work_date: Optional[date] = None, sent_a
     return reading.kind == WORKED
 
 
-def allows(reading: Reading, start: time, end: time) -> bool:
+def allows(reading: Reading, start: Optional[time], end: Optional[time]) -> bool:
     """Whether ``start``–``end`` (the model's reading) is one this reader found possible."""
     return (start, end) in reading.options

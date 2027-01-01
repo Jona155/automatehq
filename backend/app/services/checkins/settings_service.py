@@ -7,14 +7,37 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from ...extensions import db
 from ...models.checkins import (
-    CHANNELS, MODE_ALL_SITES, MODE_OFF, MODE_SELECTED_SITES, MODES,
+    CHANNELS, KIND_DAY, KIND_END, KIND_START, LANGUAGES, MODE_ALL_SITES, MODE_OFF, MODE_SELECTED_SITES, MODES,
     CheckinSettings, CheckinSiteSettings,
 )
 from ...models.sites import WITHOUT_SITE_NAME, Site
 
 
+# The morning question must leave room for its reminder and the sick-day
+# question before the evening one goes out.
+MIN_HOURS_BETWEEN_QUESTIONS = 2
+REMINDER_MINUTES_RANGE = (10, 180)
+
+
 class SettingsError(ValueError):
     """A setting value that cannot be saved; the message is shown to the admin."""
+
+
+def slots(settings: CheckinSettings) -> List[tuple]:
+    """The day's questions as ``(kind, ask time)``: one after the shift, or the
+    start in the morning and the finish in the evening."""
+    if settings.morning_enabled:
+        return [(KIND_START, settings.morning_ask_time), (KIND_END, settings.ask_time)]
+    return [(KIND_DAY, settings.ask_time)]
+
+
+def messages_per_day(settings: CheckinSettings) -> int:
+    """The most questions and follow-ups one employee can get in a day (answers
+    to their own replies are not counted)."""
+    reminder = 1 if settings.reminder_minutes else 0
+    if not settings.morning_enabled:
+        return 1 + reminder
+    return 2 + 2 * reminder + (1 if reminder and settings.sick_question else 0)
 
 
 def get_settings(business_id) -> Optional[CheckinSettings]:
@@ -107,6 +130,31 @@ def update_settings(business_id, payload: Dict[str, Any], user_id) -> CheckinSet
         settings.dry_run = payload['dry_run']
     if 'ask_time' in payload:
         settings.ask_time = parse_time(payload['ask_time'], 'שעת השאלה')
+    for key in ('morning_enabled', 'sick_question'):
+        if key in payload:
+            if not isinstance(payload[key], bool):
+                raise SettingsError('ערך לא תקין')
+            setattr(settings, key, payload[key])
+    if 'morning_ask_time' in payload:
+        settings.morning_ask_time = parse_time(payload['morning_ask_time'], 'שעת שאלת הבוקר')
+    if 'reminder_minutes' in payload:
+        minutes = payload['reminder_minutes']
+        if minutes != 0 or isinstance(minutes, bool):       # 0 switches the reminder off
+            minutes = _number(minutes, 'תזכורת (דקות)', *REMINDER_MINUTES_RANGE, integer=True)
+        settings.reminder_minutes = minutes
+    if 'language' in payload:
+        if payload['language'] not in LANGUAGES:
+            raise SettingsError('שפה לא נתמכת')
+        settings.language = payload['language']
+    if settings.morning_enabled:
+        gap = (settings.ask_time.hour * 60 + settings.ask_time.minute
+               - settings.morning_ask_time.hour * 60 - settings.morning_ask_time.minute)
+        if gap < MIN_HOURS_BETWEEN_QUESTIONS * 60:
+            raise SettingsError(
+                f'שאלת הבוקר חייבת לצאת לפחות {MIN_HOURS_BETWEEN_QUESTIONS} שעות לפני שאלת הערב')
+    # The sick-day question follows the morning reminder: without both it is never asked.
+    if not (settings.morning_enabled and settings.reminder_minutes):
+        settings.sick_question = False
     if 'work_weekdays' in payload:
         settings.work_weekdays = _weekdays(payload['work_weekdays'])
     if 'missing_days_threshold' in payload:
@@ -147,6 +195,11 @@ def settings_json(settings: CheckinSettings) -> Dict[str, Any]:
         'mode': settings.mode,
         'dry_run': settings.dry_run,
         'ask_time': _hhmm(settings.ask_time),
+        'morning_enabled': settings.morning_enabled,
+        'morning_ask_time': _hhmm(settings.morning_ask_time),
+        'reminder_minutes': settings.reminder_minutes,
+        'sick_question': settings.sick_question,
+        'language': settings.language,
         'work_weekdays': list(settings.work_weekdays or []),
         'missing_days_threshold': settings.missing_days_threshold,
         'daily_hours_threshold': float(settings.daily_hours_threshold),

@@ -4,7 +4,9 @@ Check-in runner — a background daemon thread inside the worker process.
 Every minute it plans the daily check-in questions that have come due
 (``app.services.checkins.scheduler.plan_due``) and sends the ones planned for
 real over the WhatsApp listener (``sender.send_due``; dry-run prompts are never
-sent). Both are safe to repeat after a restart or with a second worker.
+sent), then the reminders and sick-day questions that have come due for
+questions nobody answered (``sender.send_followups``). All are safe to repeat
+after a restart or with a second worker.
 
 A second thread reads the employees' replies from the listener every few
 seconds (``inbox.poll``): each is interpreted, recorded and answered. It is a
@@ -14,6 +16,7 @@ Environment variables:
     CHECKINS_ENABLED              — the thread is not started unless true
     CHECKIN_TICK_SECONDS          — default 60
     CHECKIN_POLL_SECONDS          — replies, default 15
+    CHECKIN_SEND_GAP_SECONDS      — our own random pause after each send, default "2-5"
 """
 import logging
 import os
@@ -41,6 +44,11 @@ def tick(flask_app) -> None:
             sent = sender.send_due()
             if any(sent.values()):
                 logger.info("[Checkins] sent=%s failed=%s skipped=%s", sent['sent'], sent['failed'], sent['skipped'])
+            # One batch per tick in all: questions first, follow-ups with what is left.
+            followed = sender.send_followups(limit=sender.MAX_PER_TICK - sent['sent'] - sent['failed'])
+            if any(followed.values()):
+                logger.info("[Checkins] reminders=%s sick_questions=%s",
+                            followed[sender.REMINDER], followed[sender.SICK_QUESTION])
             closed = sender.close_unanswered()
             if closed:
                 logger.info("[Checkins] closed %s unanswered question(s)", closed)

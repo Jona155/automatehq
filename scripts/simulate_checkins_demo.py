@@ -104,13 +104,18 @@ class Demo:
         db.session.commit()
         return emp
 
-    def question(self, emp, day, status='SENT', sent_at=None):
-        sent_at = sent_at or at(day, 18, 0)
+    def question(self, emp, day, status='SENT', sent_at=None, kind='DAY', sick_asked=False):
+        """``kind``: DAY (start and finish), START (the morning question) or END (the evening one).
+        ``sick_asked``: the reminder and the sick-day question went out too."""
+        sent_at = sent_at or (at(day, 7, 0) if kind == 'START' else at(day, 19, 0) if kind == 'END' else at(day, 18, 0))
         prompt = CheckinPrompt(
             business_id=self.business.id, employee_id=emp.id, site_id=self.site.id, work_date=MONTH.replace(day=day),
-            status=status, planned_for=sent_at, sent_at=sent_at, chat_id=emp.chat, channel='LISTENER',
+            status=status, planned_for=sent_at, sent_at=sent_at, chat_id=emp.chat, channel='LISTENER', kind=kind,
             answered_at=sent_at + timedelta(minutes=20) if status == 'ANSWERED' else None,
-            provider_message_id=f'DEMO-Q-{RUN}-{emp.passport_id}-{day}')
+            reminders_sent=1 if sick_asked else 0,
+            reminded_at=sent_at + timedelta(minutes=30) if sick_asked else None,
+            sick_asked_at=sent_at + timedelta(minutes=60) if sick_asked else None,
+            provider_message_id=f'DEMO-Q-{RUN}-{emp.passport_id}-{day}-{kind}')
         db.session.add(prompt)
         db.session.commit()
         return prompt.provider_message_id
@@ -147,7 +152,7 @@ class Demo:
             return 'NEEDS_REVIEW'
         if row.day_status:
             return row.day_status
-        return f'{row.from_time:%H:%M}-{row.to_time:%H:%M}'
+        return '-'.join(f'{value:%H:%M}' if value else '?' for value in (row.from_time, row.to_time))
 
     def check(self, title, steps, emp, day, expected_outcomes, expected_day, extra=None):
         """``steps``: the results of ``say``. Records pass/fail for the scenario."""
@@ -321,6 +326,48 @@ class Demo:
         s = [d.say(emp, 'same as always', at(23, 18, 20))]
         d.check('21b. "Same as always", with 15 identical days behind it: recorded as the usual hours', s, emp, 23,
                 ['RECORDED'], '07:00-16:00')
+
+        # --- two questions a day, reminders, the sick-day question, Sinhala ---
+        emp = d.employee('Nimal')                    # no earlier days: the first day of the rollout
+        d.question(emp, 23, kind='START')
+        s = [d.say(emp, '7', at(23, 7, 10))]
+        partial = d.day(emp, 23)
+        d.question(emp, 23, kind='END')
+        s.append(d.say(emp, '5', at(23, 19, 10)))
+        d.check('22. Morning "7", evening "5": one day, 07:00-17:00', s, emp, 23, ['RECORDED', 'RECORDED'], '07:00-17:00',
+                [] if partial == '07:00-?' else [f'after the morning answer the day was {partial!r}'])
+
+        emp = d.employee('Kamal')
+        d.question(emp, 23, kind='START')
+        s = [d.say(emp, 'සුබ උදෑසනක්', at(23, 7, 5)), d.say(emp, 'මම උදේ 7.30ට වැඩ පටන් ගත්තා', at(23, 7, 40))]
+        d.question(emp, 23, kind='END')
+        s.append(d.say(emp, 'හවස 5ට ඉවර වුණා', at(23, 19, 15)))
+        d.check('23. The same in Sinhala, after a "good morning"', s, emp, 23,
+                ['NOT_ABOUT_HOURS', 'RECORDED', 'RECORDED'], '07:30-17:00')
+
+        emp = d.employee('Sunil')
+        d.question(emp, 23, kind='START')
+        s = [d.say(emp, '7 to 4', at(23, 7, 10))]
+        d.check('24. A plan given in the morning: only the start is recorded', s, emp, 23, ['RECORDED'], '07:00-?')
+
+        emp = d.employee('Ruwan')
+        d.question(emp, 23, kind='END')
+        s = [d.say(emp, '7 සිට 4 දක්වා', at(23, 19, 5))]
+        d.check('25. No morning answer, the whole day in the evening (Sinhala)', s, emp, 23, ['RECORDED'], '07:00-16:00')
+
+        for number, (name, text, outcome, expected) in enumerate((
+                ('Chamara', 'ඔව්', 'RECORDED', 'SICK'), ('Dinesh', 'yes', 'RECORDED', 'SICK'),
+                ('Asanka', 'නැහැ', 'NEEDS_REVIEW', 'NEEDS_REVIEW'), ('Lahiru', 'no', 'NEEDS_REVIEW', 'NEEDS_REVIEW'),
+                ('Pradeep', '8.15', 'RECORDED', '08:15-?'), ('Saman', 'මට අසනීපයි', 'RECORDED', 'SICK'))):
+            emp = d.employee(name)
+            d.question(emp, 23, kind='START', sick_asked=True)
+            s = [d.say(emp, text, at(23, 8, 20))]
+            d.check(f'26.{number + 1} After the sick-day question: {text!r}', s, emp, 23, [outcome], expected)
+
+        emp = d.employee('Nuwan')
+        d.question(emp, 23)
+        s = [d.say(emp, 'අද වැඩ කළේ නැහැ', at(23, 18, 10))]
+        d.check('27. "Did not work today" in Sinhala, one question a day', s, emp, 23, ['RECORDED'], 'NOT_WORKED')
 
         emp = d.employee('Tala', history=(7, 16))
         d.question(emp, 23)

@@ -27,10 +27,11 @@ const STATES: Record<LiveCellState, { label: string; hint: string; cell: string;
   WAITING: { label: 'ממתין לתשובה', hint: 'נשאל, התשובה עדיין פתוחה', cell: 'bg-white text-slate-400 border border-dashed border-slate-300', swatch: 'bg-white border border-dashed border-slate-400' },
   NEEDS_REVIEW: { label: 'דורש בדיקה', hint: 'התשובה לא הובנה', cell: 'bg-red-600 text-white', swatch: 'bg-red-600' },
   NOT_SENT: { label: 'לא נשלח', hint: 'השאלה לא נמסרה', cell: 'bg-white text-rose-600 border border-rose-200', swatch: 'bg-white border border-rose-300' },
+  PARTIAL: { label: 'דיווח חלקי', hint: 'דווחה רק שעת התחלה או רק שעת סיום', cell: 'bg-sky-50 text-sky-700 border border-dashed border-sky-300', swatch: 'bg-sky-50 border border-dashed border-sky-400' },
   OTHER_SITE: { label: 'באתר אחר', hint: 'בדוח היום נספר באתר אחר', cell: 'bg-white text-slate-300', swatch: 'bg-white border border-slate-200' },
 };
 
-const LEGEND: LiveCellState[] = ['SELF', 'MATCH', 'DIFFERENT', 'REPORT_ONLY', 'NO_ANSWER', 'WAITING', 'NEEDS_REVIEW', 'APPROVED'];
+const LEGEND: LiveCellState[] = ['SELF', 'PARTIAL', 'MATCH', 'DIFFERENT', 'REPORT_ONLY', 'NO_ANSWER', 'WAITING', 'NEEDS_REVIEW', 'APPROVED'];
 
 const STATUS_SHORT: Record<string, string> = {
   SICK: 'מח׳', VACATION: 'חופ׳', NOT_WORKED: 'ל״ע', HOLIDAY: 'חג', INTERNATIONAL_VISA: 'ויזה', WORK_ACCIDENT: 'ת״ע',
@@ -67,6 +68,7 @@ function cellText(cell: LiveCell): string {
     case 'NEEDS_REVIEW': return '?';
     case 'NOT_SENT': return '!';
     case 'OTHER_SITE': return '↗';
+    case 'PARTIAL': return '½';
     case 'REPORT_ONLY': return valueText(cell.report);
     default: return valueText(cell.self);
   }
@@ -427,10 +429,14 @@ function DayDialog({ data, selection, date, onClose, onSaved }: {
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
           <dt className="text-slate-500">דיווח העובד</dt>
           <dd className="text-slate-900">
-            {self && (self.from_time || self.status) ? (
+            {self && (self.from_time || self.to_time || self.status) ? (
               self.from_time && self.to_time
                 ? <span dir="ltr">{self.from_time}–{self.to_time} ({formatHours(self.hours ?? 0)})</span>
-                : data.status_labels[self.status ?? ''] ?? self.status
+                : self.status
+                  ? data.status_labels[self.status] ?? self.status
+                  : self.from_time
+                    ? <>התחלה <span dir="ltr">{self.from_time}</span>, עדיין אין שעת סיום</>
+                    : <>סיום <span dir="ltr">{self.to_time}</span>, אין שעת התחלה</>
             ) : '—'}
             {self?.edited_by_admin && <span className="ms-2 text-xs text-slate-400">עודכן ידנית</span>}
           </dd>

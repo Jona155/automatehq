@@ -27,6 +27,17 @@ CHANNELS = (CHANNEL_LISTENER, CHANNEL_TWILIO)
 # date.weekday(): Monday=0 … Sunday=6. Sunday–Friday by default.
 DEFAULT_WORK_WEEKDAYS = [6, 0, 1, 2, 3, 4]
 
+# What a question asks for. ``DAY``: start and finish, once, after the shift.
+# ``START`` / ``END``: the morning and the evening question of a two-question day.
+KIND_DAY = 'DAY'
+KIND_START = 'START'
+KIND_END = 'END'
+KINDS = (KIND_DAY, KIND_START, KIND_END)
+
+LANGUAGE_ENGLISH = 'en'
+LANGUAGE_SINHALA = 'si'
+LANGUAGES = (LANGUAGE_ENGLISH, LANGUAGE_SINHALA)
+
 PROMPT_PLANNED = 'PLANNED'
 PROMPT_SENT = 'SENT'
 PROMPT_ANSWERED = 'ANSWERED'
@@ -58,8 +69,17 @@ class CheckinSettings(db.Model):
     mode = db.Column(db.Text, nullable=False, default=MODE_OFF, server_default=MODE_OFF)
     # Dry run: record who would be asked, send nothing.
     dry_run = db.Column(db.Boolean, nullable=False, default=True, server_default='true')
-    # Local (Israel) time of the daily question.
+    # Local (Israel) time of the daily question; with a morning question, of the evening one.
     ask_time = db.Column(db.Time, nullable=False, default=time(18, 0), server_default='18:00')
+    # Two questions a day: the start of work in the morning, the finish at ``ask_time``.
+    morning_enabled = db.Column(db.Boolean, nullable=False, default=False, server_default='false')
+    morning_ask_time = db.Column(db.Time, nullable=False, default=time(7, 0), server_default='07:00')
+    # A question nobody answered is asked once more after this many minutes; 0 = never.
+    reminder_minutes = db.Column(db.SmallInteger, nullable=False, default=0, server_default='0')
+    # Morning only: when the reminder goes unanswered too, ask whether to report a sick day.
+    sick_question = db.Column(db.Boolean, nullable=False, default=False, server_default='false')
+    # The language of everything sent to employees.
+    language = db.Column(db.Text, nullable=False, default=LANGUAGE_ENGLISH, server_default=LANGUAGE_ENGLISH)
     work_weekdays = db.Column(JSONB, nullable=False, default=lambda: list(DEFAULT_WORK_WEEKDAYS),
                               server_default='[6, 0, 1, 2, 3, 4]')
     missing_days_threshold = db.Column(db.SmallInteger, nullable=False, default=3, server_default='3')
@@ -102,8 +122,8 @@ class CheckinEmployeeState(db.Model):
 
 
 class CheckinPrompt(db.Model):
-    """The daily question to one employee. One per employee per date, so
-    planning and sending are safe to repeat."""
+    """A question to one employee about one day, with its reminders. One per
+    employee per date per kind, so planning and sending are safe to repeat."""
     __tablename__ = 'checkin_prompts'
 
     id = _pk()
@@ -111,6 +131,7 @@ class CheckinPrompt(db.Model):
     employee_id = db.Column(_uuid, db.ForeignKey('employees.id', ondelete='CASCADE'), nullable=False)
     site_id = db.Column(_uuid, db.ForeignKey('sites.id', ondelete='SET NULL'), nullable=True)
     work_date = db.Column(db.Date, nullable=False)
+    kind = db.Column(db.Text, nullable=False, default=KIND_DAY, server_default=KIND_DAY)
     status = db.Column(db.Text, nullable=False, default=PROMPT_PLANNED)
     dry_run = db.Column(db.Boolean, nullable=False, default=False, server_default='false')
     skip_reason = db.Column(db.Text, nullable=True)
@@ -122,12 +143,19 @@ class CheckinPrompt(db.Model):
     # The chat the question went to: a reply is matched to its prompt by this.
     chat_id = db.Column(db.Text, nullable=True)
     clarifications_asked = db.Column(db.SmallInteger, nullable=False, default=0, server_default='0')
+    # Follow-ups to a question nobody answered: the reminder, then (morning only)
+    # the sick-day question. Counted before they go out, so none goes twice.
+    reminders_sent = db.Column(db.SmallInteger, nullable=False, default=0, server_default='0')
+    reminded_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    sick_asked_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    # WhatsApp ids of the follow-ups, so a reply quoting one finds its question.
+    followup_message_ids = db.Column(JSONB, nullable=True)
     last_error = db.Column(db.Text, nullable=True)
     created_at = db.Column(db.DateTime(timezone=True), default=utc_now)
     updated_at = db.Column(db.DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     __table_args__ = (
-        UniqueConstraint('employee_id', 'work_date', name='uq_checkin_prompts_employee_date'),
+        UniqueConstraint('employee_id', 'work_date', 'kind', name='uq_checkin_prompts_employee_date_kind'),
         Index('ix_checkin_prompts_business_date', 'business_id', 'work_date'),
         Index('ix_checkin_prompts_chat', 'chat_id'),
     )
